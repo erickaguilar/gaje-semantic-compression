@@ -999,6 +999,108 @@ pub fn gemv_q4_0(
     });
 }
 
+/// # Safety
+/// Kernel escalar multiplication-free (BitNet b1.58 I2_S): suma o resta activaciones sin
+/// multiplicaciones en el bucle interno y aplica `scale` una sola vez por bloque de 32 trits.
+#[inline(always)]
+pub unsafe fn genomic_dot_product_i2_s_scalar(
+    blocks: &[crate::io::header::I2SBlock],
+    input: &[f32],
+    n_blocks: usize,
+) -> f32 {
+    let mut total_sum = 0.0f32;
+    for j in 0..n_blocks {
+        let block = blocks.get_unchecked(j);
+        let scale_f16 = block.scale;
+        let scale = scale_f16.to_f32();
+        let input_offset = j * 32;
+        let mut block_sum = 0.0f32;
+
+        for k in 0..8 {
+            let byte = *block.qs.get_unchecked(k);
+            let o = input_offset + k * 4;
+            for sub in 0..4 {
+                let code = (byte >> (sub * 2)) & 0b11;
+                let x = *input.get_unchecked(o + sub);
+                match code {
+                    0b10 => block_sum += x,
+                    0b00 => block_sum -= x,
+                    _ => {}
+                }
+            }
+        }
+        total_sum += block_sum * scale;
+    }
+    if total_sum.abs() < 1e-6 {
+        0.0
+    } else {
+        total_sum
+    }
+}
+
+/// # Safety
+/// Kernel ARMv8 NEON multiplication-free para BitNet b1.58 (`I2_S`):
+/// enmascara bit de signo IEEE-754 con XOR y máscara de actividad sin `vmulq_f32` por peso.
+#[cfg(target_arch = "aarch64")]
+pub unsafe fn genomic_dot_product_i2_s_neon(
+    blocks: &[crate::io::header::I2SBlock],
+    input: &[f32],
+    n_blocks: usize,
+) -> f32 {
+    let shifts: [i32; 4] = [0, -2, -4, -6];
+    let v_shifts = vld1q_s32(shifts.as_ptr());
+    let v_one = vdupq_n_u32(1);
+    let v_two = vdupq_n_u32(2);
+    let v_zero = vdupq_n_u32(0);
+    let v_sign = vdupq_n_u32(0x8000_0000);
+
+    let mut total_sum = 0.0f32;
+    for j in 0..n_blocks {
+        let block = blocks.get_unchecked(j);
+        let scale_f16 = block.scale;
+        let scale = scale_f16.to_f32();
+        let input_offset = j * 32;
+        let mut acc = vdupq_n_f32(0.0);
+
+        for k in 0..8 {
+            let byte = *block.qs.get_unchecked(k);
+            let shifted = vshlq_u32(vdupq_n_u32(byte as u32), v_shifts);
+            let m_nonzero = vceqq_u32(vandq_u32(shifted, v_one), v_zero);
+            let is_neg = vceqq_u32(vandq_u32(shifted, v_two), v_zero);
+            let sign_flip = vandq_u32(is_neg, v_sign);
+
+            let x_bits = vreinterpretq_u32_f32(vld1q_f32(input.as_ptr().add(input_offset + k * 4)));
+            let signed = vandq_u32(veorq_u32(x_bits, sign_flip), m_nonzero);
+            acc = vaddq_f32(acc, vreinterpretq_f32_u32(signed));
+        }
+        total_sum += vaddvq_f32(acc) * scale;
+    }
+
+    if total_sum.abs() < 1e-6 {
+        0.0
+    } else {
+        total_sum
+    }
+}
+
+/// # Safety
+/// Producto punto BitNet b1.58 (`I2_S`) multiplication-free con despacho automático a NEON en ARM64.
+#[inline(always)]
+pub unsafe fn genomic_dot_product_i2_s(
+    blocks: &[crate::io::header::I2SBlock],
+    input: &[f32],
+    n_blocks: usize,
+) -> f32 {
+    #[cfg(target_arch = "aarch64")]
+    {
+        genomic_dot_product_i2_s_neon(blocks, input, n_blocks)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        genomic_dot_product_i2_s_scalar(blocks, input, n_blocks)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1055,5 +1157,42 @@ mod tests {
                 expected_q8
             );
         }
+    }
+
+    #[test]
+    fn test_i2_s_kernel_parity() {
+        let mut weights = vec![0.0f32; 128];
+        let mut input = vec![0.0f32; 128];
+        for i in 0..128 {
+            weights[i] = match i % 5 {
+                0 => 0.9,
+                1 => -0.85,
+                2 => 0.01,
+                3 => 0.7,
+                _ => -0.75,
+            };
+            input[i] = ((i as f32 * 0.19).cos()) * 1.3;
+        }
+
+        let i2s_blocks = crate::compute::quantize::quantize_to_i2_s(&weights);
+        let mut expected = 0.0f32;
+        for (i, &x) in input.iter().enumerate() {
+            expected += i2s_blocks[i / 32].dequantize_weight(i % 32) * x;
+        }
+
+        let got_dispatch = unsafe { genomic_dot_product_i2_s(&i2s_blocks, &input, 4) };
+        let got_scalar = unsafe { genomic_dot_product_i2_s_scalar(&i2s_blocks, &input, 4) };
+        assert!(
+            (got_dispatch - expected).abs() < 1e-4,
+            "I2_S dispatch mismatch: got={} expected={}",
+            got_dispatch,
+            expected
+        );
+        assert!(
+            (got_scalar - expected).abs() < 1e-4,
+            "I2_S scalar mismatch: got={} expected={}",
+            got_scalar,
+            expected
+        );
     }
 }

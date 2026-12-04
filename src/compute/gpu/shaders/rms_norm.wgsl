@@ -29,7 +29,7 @@ fn main(
     while (i < params.len) {
         let val = input_vec[i];
         local_sq = local_sq + val * val;
-        i = i + (256u * 64u); // Stride if large
+        i = i + 256u; // Stride across single 256-thread workgroup
     }
     shared_sum[tid] = local_sq;
     workgroupBarrier();
@@ -50,6 +50,6 @@ fn main(
     var j: u32 = gid;
     while (j < params.len) {
         output_vec[j] = input_vec[j] * scale * weight_vec[j];
-        j = j + (256u * 64u);
+        j = j + 256u;
     }
 }

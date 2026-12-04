@@ -83,6 +83,7 @@ fn add_linear<'a>(
         } else {
             l.out_features * l.in_features / 4
         },
+        1 => (l.out_features * l.in_features / 32) * std::mem::size_of::<crate::io::header::I2SBlock>(),
         32 => l.out_features * l.in_features * 4,
         other => panic!("bit_depth {} no soportado para serialización en '{}'", other, name),
     };

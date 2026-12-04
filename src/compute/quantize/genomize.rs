@@ -564,6 +564,40 @@ mod tests {
         assert!(cos_sim > 0.99, "CosSim Q4_0 demasiado bajo: {}", cos_sim);
         let _ = dot_dequant;
     }
+
+    #[test]
+    fn test_quantize_to_i2_s_ternary_fidelity() {
+        use crate::io::header::I2SBlock;
+        let weights: Vec<f32> = vec![
+            0.9, -0.8, 0.05, 0.75, -0.95, 0.0, 0.85, -0.7,
+            0.1, -0.1, 0.9, -0.9, 0.02, 0.8, -0.85, 0.0,
+            -0.6, 0.65, 0.05, -0.75, 0.9, -0.8, 0.0, 0.7,
+            -0.08, 0.75, -0.9, 0.88, 0.01, -0.65, 0.6, -0.02,
+        ];
+        let blocks = quantize_to_i2_s(&weights);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(std::mem::size_of::<I2SBlock>(), 10);
+
+        let scale = { blocks[0].scale }.to_f32();
+        assert!(scale > 0.3 && scale < 0.7, "absmean inesperado: {}", scale);
+        assert_eq!(blocks[0].trit_value(0), 1);
+        assert_eq!(blocks[0].trit_value(1), -1);
+        assert_eq!(blocks[0].trit_value(2), 0);
+        assert_eq!(blocks[0].trit_value(5), 0);
+
+        // Verificar similitud coseno aceptable tras cuantización ternaria b1.58
+        let mut dot = 0.0f32;
+        let mut no = 0.0f32;
+        let mut nd = 0.0f32;
+        for (i, &w) in weights.iter().enumerate() {
+            let d = blocks[0].dequantize_weight(i);
+            dot += w * d;
+            no += w * w;
+            nd += d * d;
+        }
+        let cos = dot / (no.sqrt() * nd.sqrt());
+        assert!(cos > 0.95, "CosSim I2_S demasiado bajo: {}", cos);
+    }
 }
 
 /// Cuantiza un slice de pesos FP32 directamente a bloques `Q4_0Block` (20 bytes por 32 pesos:
@@ -617,6 +651,35 @@ pub fn quantize_to_q4_0(weights: &[f32]) -> Vec<Q4_0Block> {
                 min: f16::from_f32(min_val),
                 qs,
             }
+        })
+        .collect()
+}
+
+/// Cuantiza un slice de pesos FP32 al formato ternario BitNet b1.58 (`I2SBlock`, 10 bytes por 32 pesos):
+/// usa absmean `γ = mean(|W|)` por bloque y redondeo ternario a `{-1, 0, +1}`.
+pub fn quantize_to_i2_s(weights: &[f32]) -> Vec<crate::io::header::I2SBlock> {
+    use crate::io::header::I2SBlock;
+    weights
+        .par_chunks(32)
+        .map(|chunk| {
+            let n = chunk.len().max(1) as f32;
+            let absmean: f32 = chunk.iter().map(|w| w.abs()).sum::<f32>() / n;
+            if absmean < 1e-7 {
+                return I2SBlock {
+                    scale: f16::from_f32(0.0),
+                    qs: [0b01_01_01_01; 8],
+                };
+            }
+            let inv_gamma = 1.0 / absmean;
+            let mut block = I2SBlock {
+                scale: f16::from_f32(absmean),
+                qs: [0b01_01_01_01; 8],
+            };
+            for (idx, &w) in chunk.iter().enumerate() {
+                let trit = (w * inv_gamma).round().clamp(-1.0, 1.0) as i8;
+                block.set_trit(idx, trit);
+            }
+            block
         })
         .collect()
 }

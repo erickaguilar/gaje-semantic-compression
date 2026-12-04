@@ -288,6 +288,11 @@ impl GajeFlatFileReader {
                     crate::nn::linear::WeightStorage::from_2bit_slice(self.source.clone(), ptr, dna_bytes.len())
                 }
             }
+            1 => {
+                let ptr = dna_bytes.as_ptr() as *const crate::io::header::I2SBlock;
+                let count = dna_bytes.len() / std::mem::size_of::<crate::io::header::I2SBlock>();
+                crate::nn::linear::WeightStorage::from_i2_s_slice(self.source.clone(), ptr, count)
+            }
             32 => {
                 let ptr = dna_bytes.as_ptr() as *const f32;
                 let count = dna_bytes.len() / 4;

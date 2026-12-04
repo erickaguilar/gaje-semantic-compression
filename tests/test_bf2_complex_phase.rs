@@ -1,4 +1,4 @@
-#[cfg(test)]
+#[cfg(all(test, feature = "experimental"))]
 mod tests {
     use _impl::compute::bf2::{
         bf2_gemv_parallel, bf2_gemv_scalar, born_density, mod_relu, prepare_complex_input,

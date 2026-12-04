@@ -69,6 +69,7 @@ fn read_model_summary(path: &Path) -> Result<ModelSummary, String> {
         1 => "Q4_0 (4-bit)",
         2 => "Q8_0 (8-bit)",
         3 => "Q2_0 (2-bit)",
+        4 => "I2_S (BitNet 1.58-bit)",
         _ => "FP32 / Legacy",
     }
     .to_string();

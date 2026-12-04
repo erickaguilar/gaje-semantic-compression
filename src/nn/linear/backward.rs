@@ -131,6 +131,22 @@ impl GenomicLinear {
                             }
                         }
                     }
+                    WeightDatabase::BitNetI2S(db) => {
+                        let row_off = i * n_blocks;
+                        if row_off + n_blocks > db.len() {
+                            continue;
+                        }
+                        for b in 0..n_blocks {
+                            let block = db[row_off + b];
+                            for k in 0..self.block_size {
+                                let j = b * self.block_size + k;
+                                if j >= in_f {
+                                    break;
+                                }
+                                acc[j] += g * block.dequantize_weight(k);
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }

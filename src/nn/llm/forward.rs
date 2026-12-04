@@ -23,10 +23,22 @@ impl GenomicLLM {
 
     /// Extrae una representación semántica en R^D para un texto mediante Weighted Mean Pooling sobre los embeddings
     /// de tokens de entrada (sin ejecutar el transformer), excluyendo tokens especiales y atenuando palabras vacías.
+    /// Delega a [`embed_text_weighted`](Self::embed_text_weighted) sin mapa IDF externo.
     pub fn embed_text(
         &self,
         text: &str,
         tokenizer: &crate::core::tokenizer::GajeTokenizer,
+    ) -> Result<Vec<f32>, String> {
+        self.embed_text_weighted(text, tokenizer, None)
+    }
+
+    /// Variante ponderada por IDF opcional para extracción de embeddings semánticos en R^D.
+    /// Atenúa stopwords frecuentes (ES/EN), puntuación y aplica pesos de `idf_map` si se provee.
+    pub fn embed_text_weighted(
+        &self,
+        text: &str,
+        tokenizer: &crate::core::tokenizer::GajeTokenizer,
+        idf_map: Option<&std::collections::HashMap<String, f32>>,
     ) -> Result<Vec<f32>, String> {
         let tokens_u32 = tokenizer
             .encode(text, false)
@@ -38,12 +50,17 @@ impl GenomicLLM {
         let mut total_w = 0.0f32;
 
         let is_stopword = |w: &str| -> bool {
-            matches!(
-                w,
-                "de" | "la" | "el" | "en" | "es" | "y" | "a" | "un" | "una" | "unos" | "unas"
-                    | "con" | "por" | "para" | "que" | "del" | "los" | "las" | "the" | "is"
-                    | "of" | "and" | "in" | "to" | "," | "." | ";" | ":" | "¿" | "?" | "!" | "¡"
-            )
+            w.is_empty()
+                || w.chars().all(|c| !c.is_alphanumeric())
+                || matches!(
+                    w,
+                    "de" | "la" | "el" | "en" | "es" | "y" | "a" | "un" | "una" | "unos" | "unas"
+                        | "con" | "por" | "para" | "que" | "del" | "los" | "las" | "al" | "lo"
+                        | "su" | "sus" | "se" | "no" | "si" | "como" | "pero" | "o" | "u"
+                        | "the" | "is" | "of" | "and" | "in" | "to" | "an" | "or" | "on" | "at"
+                        | "for" | "it" | "this" | "that" | "with" | "by" | "from" | "as" | "be"
+                        | "are" | "was" | "were"
+                )
         };
 
         for &tok_u32 in &tokens_u32 {
@@ -57,7 +74,11 @@ impl GenomicLLM {
                 .unwrap_or_default()
                 .trim()
                 .to_lowercase();
-            let w = if is_stopword(&tok_str) { 0.15f32 } else { 1.0f32 };
+            let base_w = if is_stopword(&tok_str) { 0.10f32 } else { 1.0f32 };
+            let idf_w = idf_map
+                .and_then(|m| m.get(&tok_str).copied())
+                .unwrap_or(1.0f32);
+            let w = base_w * idf_w;
 
             if let Ok(emb) = self.get_token_embedding(tok) {
                 if emb.len() == dim {

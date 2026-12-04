@@ -3,12 +3,14 @@
 // =============================================================================
 use std::fmt;
 
+#[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuantFormat {
     LegacyCentroids = 0,
     Q4_0 = 1,
     Q8_0 = 2,
     Q2_0 = 3,
+    I2_S = 4,
     Unknown,
 }
 

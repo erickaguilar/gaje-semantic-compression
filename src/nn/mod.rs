@@ -8,6 +8,7 @@ pub mod merger;
 pub mod moe;
 #[cfg(feature = "native")]
 pub mod repl;
+#[cfg(feature = "experimental")]
 pub mod spiking;
 pub mod trainer;
 

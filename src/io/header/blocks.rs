@@ -107,3 +107,64 @@ impl Q2_0Block {
         self.qs[byte_idx] = clean | ((val & 0b11) << shift);
     }
 }
+
+/// Bloque BitNet b1.58 `I2_S` (10 bytes por cada 32 pesos ternarios `{-1, 0, +1}`:
+/// `scale: half::f16`, `qs: [u8; 8]`).
+/// Codificación de 2 bits por peso: `0b00 => -1`, `0b01 => 0`, `0b10 => +1`, `0b11 => 0`.
+#[repr(C, packed)]
+#[derive(Debug, Clone, Copy)]
+pub struct I2SBlock {
+    pub scale: half::f16,
+    pub qs: [u8; 8],
+}
+
+impl I2SBlock {
+    /// Convierte un código de 2 bits (`0..3`) a trit con signo (`-1`, `0`, `+1`).
+    #[inline(always)]
+    pub const fn code_to_trit(code: u8) -> i8 {
+        match code & 0b11 {
+            0b00 => -1,
+            0b10 => 1,
+            _ => 0,
+        }
+    }
+
+    /// Convierte un trit (`-1`, `0`, `+1`) al código empaquetado de 2 bits.
+    #[inline(always)]
+    pub const fn trit_to_code(trit: i8) -> u8 {
+        if trit < 0 {
+            0b00
+        } else if trit > 0 {
+            0b10
+        } else {
+            0b01
+        }
+    }
+
+    /// Extrae el trit ternario (`-1`, `0`, `+1`) en la posición `idx` (`0..32`).
+    #[inline(always)]
+    pub fn trit_value(&self, idx: usize) -> i8 {
+        let byte_idx = idx / 4;
+        let shift = (idx % 4) * 2;
+        Self::code_to_trit((self.qs[byte_idx] >> shift) & 0b11)
+    }
+
+    /// Dequantiza el peso `idx` (`0..32`) dentro del bloque BitNet `I2_S`.
+    #[inline(always)]
+    pub fn dequantize_weight(&self, idx: usize) -> f32 {
+        let scale_f16 = self.scale;
+        let scale = scale_f16.to_f32();
+        (self.trit_value(idx) as f32) * scale
+    }
+
+    /// Asigna un trit ternario (`-1`, `0`, `+1`) en la posición `idx` (`0..32`).
+    #[inline(always)]
+    pub fn set_trit(&mut self, idx: usize, trit: i8) {
+        let code = Self::trit_to_code(trit);
+        let byte_idx = idx / 4;
+        let shift = (idx % 4) * 2;
+        let mask = !(0b11 << shift);
+        let clean = self.qs[byte_idx] & mask;
+        self.qs[byte_idx] = clean | (code << shift);
+    }
+}

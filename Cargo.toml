@@ -59,7 +59,8 @@ default = ["native", "gpu"]
 native = ["dep:tokenizers", "dep:memmap2", "dep:ctrlc", "dep:libc", "dep:indicatif", "dep:ureq", "dep:clap", "dep:tiny_http", "dep:rust-embed"]
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 wasm = ["dep:wasm-bindgen"]
-python = ["pyo3", "numpy", "pyo3/extension-module", "native", "gpu"]
+experimental = []
+python = ["pyo3", "numpy", "pyo3/extension-module", "native", "gpu", "experimental"]
 
 [profile.release]
 lto = "thin"

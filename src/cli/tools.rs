@@ -204,10 +204,12 @@ pub fn export_flat_cmd(
             8 => "Q8_0",
             4 => "Q4_0",
             2 => "Q2_0",
+            1 => "I2_S",
             32 => "FP32",
             _ => "Otro",
         };
         let format_desc = match quant_format {
+            4 => "I2_S (BitNet b1.58 Ternario)".to_string(),
             3 => "Q2_0 (ADN 2-bit Cuaternario)".to_string(),
             2 => "Q8_0 (8-bit)".to_string(),
             _ => format!("Q4_0 Híbrido v2 (Embeddings {} + Cuerpo Q4_0)", embd_desc),
@@ -216,6 +218,7 @@ pub fn export_flat_cmd(
             8 => "Q8_0 (8-bit)",
             4 => "Q4_0 (4-bit)",
             2 => "Q2_0 (2-bit)",
+            1 => "I2_S (1.58-bit)",
             32 => "FP32 (32-bit)",
             _ => "Otro",
         };
@@ -730,6 +733,7 @@ pub fn audit_cmd(model_path: &str, entropy: bool, check_nan: bool) -> Result<(),
     let mut total_anchors = 0u64;
     let mut zero_scale_blocks = 0u64;
 
+    let mut i2s_hist = [0u64; 3];
     let mut q2_hist = [0u64; 4];
     let mut q4_hist = [0u64; 16];
     let mut q8_hist = [0u64; 256];
@@ -842,6 +846,29 @@ pub fn audit_cmd(model_path: &str, entropy: bool, check_nan: bool) -> Result<(),
                         check_f32(v, &mut nan_detected, &mut inf_detected);
                     }
                 }
+                WeightStorage::BitNetI2S(blocks) => {
+                    for blk in blocks.as_ref() {
+                        let scale = blk.scale;
+                        let s = scale.to_f32();
+                        check_f32(s, &mut nan_detected, &mut inf_detected);
+                        if s == 0.0 {
+                            zero_scale_blocks += 1;
+                        }
+                        if entropy {
+                            for &byte in &blk.qs {
+                                for sub in 0..4 {
+                                    let code = (byte >> (sub * 2)) & 0b11;
+                                    let bucket = match code {
+                                        0b00 => 0,
+                                        0b10 => 2,
+                                        _ => 1,
+                                    };
+                                    i2s_hist[bucket] += 1;
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -864,11 +891,14 @@ pub fn audit_cmd(model_path: &str, entropy: bool, check_nan: bool) -> Result<(),
     let mut measured_entropy = 0.0f64;
     let mut max_entropy = 0.0f64;
     if entropy {
+        let i2s_total: u64 = i2s_hist.iter().sum();
         let q2_total: u64 = q2_hist.iter().sum();
         let q4_total: u64 = q4_hist.iter().sum();
         let q8_total: u64 = q8_hist.iter().sum();
 
-        let (label, h_bits, h_max) = if q4_total > 0 && q4_total >= q2_total && q4_total >= q8_total {
+        let (label, h_bits, h_max) = if i2s_total > 0 && i2s_total >= q4_total && i2s_total >= q2_total && i2s_total >= q8_total {
+            ("Trits I2_S 1.58-bit", shannon_entropy_bits(&i2s_hist), 3.0f64.log2())
+        } else if q4_total > 0 && q4_total >= q2_total && q4_total >= q8_total {
             ("Códigos 4-bit", shannon_entropy_bits(&q4_hist), 4.0)
         } else if q2_total > 0 && q2_total >= q8_total {
             ("Códigos 2-bit", shannon_entropy_bits(&q2_hist), 2.0)

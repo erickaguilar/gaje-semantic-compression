@@ -64,6 +64,7 @@ pub fn resolve_model_url(model_identifier: &str) -> (String, String) {
 
     let (repo_id, filename) = match model_identifier {
         "max.gaje" | "max" => ("eaguilar/gaje-models", "max.gaje"),
+        "max_512_pro.gaje" | "max_512_pro" | "max-pro" => ("eaguilar/gaje-models", "max_512_pro.gaje"),
         "gaje_pico_135m.flat" | "gaje_pico_135m" | "pico" | "135m" => {
             ("eaguilar/gaje-models", "gaje_pico_135m.flat")
         }
@@ -186,7 +187,15 @@ pub fn download_file_direct(
                     (len, is_partial)
                 }
                 Err(e) => {
-                    return Err(format!("Error conectando con el servidor remoto: {}", e).into())
+                    let msg = e.to_string();
+                    if msg.contains("404") {
+                        return Err(format!(
+                            "Modelo no encontrado en remoto (404): {}. Prueba alias disponibles como 'max.gaje' / 'max_512_pro.gaje', pasa una URL HTTPS directa, o exporta un GGUF local con 'gaje-cli export-flat --gguf <modelo.gguf> --out <salida.gaje>'",
+                            url
+                        )
+                        .into());
+                    }
+                    return Err(format!("Error conectando con el servidor remoto: {}", e).into());
                 }
             }
         }
@@ -212,7 +221,17 @@ pub fn download_file_direct(
     // 2. Si no soporta Range, el archivo es < 4 MB o concurrency es 1 -> Descarga lineal
     if !supports_range || content_length < 4 * 1024 * 1024 || opts.concurrency <= 1 {
         let mut file = File::create(&part_file_path)?;
-        let resp = agent.get(url).call()?;
+        let resp = agent.get(url).call().map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("404") {
+                format!(
+                    "Modelo no encontrado en remoto (404): {}. Prueba alias como 'max.gaje' / 'max_512_pro.gaje' o usa 'gaje-cli export-flat' con un GGUF local.",
+                    url
+                )
+            } else {
+                format!("Error descargando {}: {}", url, e)
+            }
+        })?;
         let mut reader = resp.into_reader();
 
         let pb = ProgressBar::new(content_length);

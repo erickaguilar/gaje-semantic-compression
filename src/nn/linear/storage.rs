@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::io::flat_reader::FlatBufferSource;
-use crate::io::header::{Q2_0Block, Q4_0Block, Q8_0Block};
+use crate::io::header::{I2SBlock, Q2_0Block, Q4_0Block, Q8_0Block};
 
 /// Rebanada de pesos respaldada directamente por el buffer mmap o memoria viva sin copia al heap.
 #[derive(Clone)]
@@ -134,10 +134,15 @@ pub enum WeightStorage {
     GenomicQ4_0(WeightBuffer<Q4_0Block>),
     GenomicQ8_0(WeightBuffer<Q8_0Block>),
     GenomicQ2_0(WeightBuffer<Q2_0Block>),
+    BitNetI2S(WeightBuffer<I2SBlock>),
     GenomicF32(WeightBuffer<f32>),
 }
 
 impl WeightStorage {
+    #[inline(always)]
+    pub fn from_i2_s_slice(owner: FlatBufferSource, ptr: *const I2SBlock, len: usize) -> Self {
+        WeightStorage::BitNetI2S(WeightBuffer::Slice(WeightSlice::new(owner, ptr, len)))
+    }
     #[inline(always)]
     pub fn from_q4_0_slice(owner: FlatBufferSource, ptr: *const Q4_0Block, len: usize) -> Self {
         WeightStorage::GenomicQ4_0(WeightBuffer::Slice(WeightSlice::new(owner, ptr, len)))
@@ -182,6 +187,7 @@ impl GenomicOperable for WeightStorage {
             WeightStorage::GenomicQ4_0(_) => 4,
             WeightStorage::GenomicQ8_0(_) => 8,
             WeightStorage::GenomicQ2_0(_) => 2,
+            WeightStorage::BitNetI2S(_) => 1,
             WeightStorage::GenomicF32(_) => 32,
         }
     }
@@ -228,6 +234,16 @@ impl GenomicOperable for WeightStorage {
                     0
                 }
             }
+            WeightStorage::BitNetI2S(db) => {
+                let block_idx = byte_idx / 8;
+                let qs_idx = byte_idx % 8;
+                if let Some(block) = db.get(block_idx) {
+                    let byte = block.qs[qs_idx];
+                    (byte >> (sub_idx * 2)) & 0b11
+                } else {
+                    0b01
+                }
+            }
             _ => 0,
         }
     }
@@ -269,6 +285,7 @@ impl GenomicOperable for WeightStorage {
             WeightStorage::GenomicQ4_0(db) => db.len() * 16,
             WeightStorage::GenomicQ8_0(db) => db.len() * 32,
             WeightStorage::GenomicQ2_0(db) => db.len() * 12,
+            WeightStorage::BitNetI2S(db) => db.len() * std::mem::size_of::<I2SBlock>(),
             WeightStorage::GenomicF32(db) => db.len() * 4,
         }
     }

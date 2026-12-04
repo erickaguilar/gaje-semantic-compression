@@ -636,3 +636,67 @@ fn test_q2_0_ste_updates_and_conformal_birth() {
     assert_eq!(row_updated.len(), 32);
     assert_ne!(row_updated[0], -0.75, "El peso Q2_0 fue refinado vía STE");
 }
+
+#[test]
+fn test_bitnet_i2_s_linear_forward_and_get_row() {
+    use crate::compute::quantize::quantize_to_i2_s;
+    use crate::io::header::I2SBlock;
+
+    let mut row0 = vec![0.0f32; 32];
+    let mut row1 = vec![0.0f32; 32];
+    for i in 0..32 {
+        row0[i] = match i % 3 {
+            0 => 0.8,
+            1 => -0.8,
+            _ => 0.0,
+        };
+        row1[i] = if i % 2 == 0 { 0.5 } else { -0.5 };
+    }
+
+    let mut blocks = quantize_to_i2_s(&row0);
+    blocks.extend(quantize_to_i2_s(&row1));
+
+    let raw_bytes = unsafe {
+        std::slice::from_raw_parts(
+            blocks.as_ptr() as *const u8,
+            blocks.len() * std::mem::size_of::<I2SBlock>(),
+        )
+        .to_vec()
+    };
+
+    let linear = GenomicLinear::new(
+        raw_bytes,
+        Vec::new(),
+        Vec::new(),
+        2,
+        32,
+        32,
+        Vec::new(),
+        1e-6,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        1,
+    );
+
+    assert!(matches!(linear.weight_db, WeightDatabase::BitNetI2S(_)));
+    assert_eq!(linear.bit_depth(), 1);
+
+    let input: Vec<f32> = (0..32).map(|i| (i as f32 + 1.0) * 0.1).collect();
+    let out = linear.forward_core(input.clone(), None, false).unwrap();
+    assert_eq!(out.len(), 2);
+
+    let expected0: f32 = (0..32).map(|k| blocks[0].dequantize_weight(k) * input[k]).sum();
+    let expected1: f32 = (0..32).map(|k| blocks[1].dequantize_weight(k) * input[k]).sum();
+    assert!((out[0] - expected0).abs() < 1e-4);
+    assert!((out[1] - expected1).abs() < 1e-4);
+
+    let dec0 = linear.get_row_core(0).unwrap();
+    assert_eq!(dec0.len(), 32);
+    for k in 0..32 {
+        assert!((dec0[k] - blocks[0].dequantize_weight(k)).abs() < 1e-6);
+    }
+}

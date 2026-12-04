@@ -1,10 +1,13 @@
 pub mod archive;
 pub mod dni;
+#[cfg(feature = "experimental")]
 pub mod evolution_bitwise;
 pub mod gtok;
 pub mod index;
 pub mod quantum_codebook;
+#[cfg(feature = "experimental")]
 pub mod quantum_tokenizer;
+#[cfg(feature = "experimental")]
 pub mod sdk;
 pub mod session_memory;
 pub mod tokenizer;

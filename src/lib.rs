@@ -10,6 +10,7 @@
 pub mod cli;
 pub mod compute;
 pub mod core;
+#[cfg(feature = "experimental")]
 pub mod ffi;
 pub mod io;
 pub mod nn;
