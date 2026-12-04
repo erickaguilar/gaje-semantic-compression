@@ -50,22 +50,10 @@ pub fn serve_static_file(
     if relative_path.ends_with(".py")
         || relative_path.ends_with(".pyc")
         || relative_path.contains("eggs")
-        || relative_path.contains("legacy_web")
     {
         return Some(
             Response::from_string("Recurso no permitido").with_status_code(StatusCode(403)),
         );
-    }
-
-    // Restringir páginas secundarias excluidas en el binario autónomo
-    if relative_path.contains("docs") || relative_path.contains("architecture") {
-        // Solo servir si existe explícitamente en el disco (modo dev)
-        if !static_root.join(relative_path).exists() {
-            return Some(
-                Response::from_string("Página no disponible en el binario autónomo de chat.")
-                    .with_status_code(StatusCode(404)),
-            );
-        }
     }
 
     // 1. Prioridad: Intentar servir desde el disco local si la carpeta existe (Modo Dev / Hot-Reload)

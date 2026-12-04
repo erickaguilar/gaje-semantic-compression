@@ -82,7 +82,7 @@ def sync_version(new_version=None):
         print("  ✅ toolbar.js sincronizado")
 
     # 6. Sincronizar archivos HTML (reemplazar ?v=... por la versión unificada)
-    html_files = ["index.html", "docs.html", "architecture.html"]
+    html_files = ["index.html"]
     for hf in html_files:
         hp = os.path.join(WEB_UI_DIR, hf)
         if os.path.exists(hp):

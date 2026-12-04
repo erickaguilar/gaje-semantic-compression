@@ -27,7 +27,7 @@ module.exports = defineConfig({
     },
   ],
   webServer: {
-    command: 'python examples/ui/web_ui/server.py',
+    command: 'cargo run --bin gaje-cli -- serve --port 8080',
     url: 'http://127.0.0.1:8080',
     cwd: repoRoot,
     reuseExistingServer: !process.env.CI,

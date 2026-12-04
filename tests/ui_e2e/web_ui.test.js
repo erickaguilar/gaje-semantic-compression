@@ -138,13 +138,13 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
     const dropdown = page.locator('#y2k-menu-dropdown');
     await expect(dropdown).toBeVisible();
 
-    // 5.2 Verificar enlaces de navegación en el menú
+    // 5.2 Verificar navegación exclusiva de chat (sin arquitectura ni docs)
     const chatLink = dropdown.locator('a[href="index.html"]');
     const archLink = dropdown.locator('a[href="architecture.html"]');
     const docsLink = dropdown.locator('a[href="docs.html"]');
 
     await expect(chatLink).toBeVisible();
-    await expect(archLink).toBeVisible();
-    await expect(docsLink).toBeVisible();
+    await expect(archLink).toHaveCount(0);
+    await expect(docsLink).toHaveCount(0);
   });
 });
