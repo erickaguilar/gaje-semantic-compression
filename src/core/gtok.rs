@@ -341,7 +341,96 @@ impl GtokNativeTokenizer {
         })
     }
 
-    /// Codifica texto a IDs de tokens usando Byte-Level BPE determinista.
+    /// Pre-tokeniza texto regular siguiendo reglas estilo GPT-2 / SmolLM2 / Qwen2
+    /// para evitar fusiones BPE indebidas a través de límites de palabra o saltos de línea.
+    fn pretokenize_bpe(text: &str) -> Vec<&str> {
+        #[inline]
+        fn take_while_len(s: &str, pred: impl Fn(char) -> bool) -> usize {
+            s.char_indices()
+                .find(|&(_, ch)| !pred(ch))
+                .map(|(idx, _)| idx)
+                .unwrap_or(s.len())
+        }
+
+        let mut pieces = Vec::new();
+        let bytes = text.as_bytes();
+        let mut i = 0;
+
+        while i < text.len() {
+            let rest = &text[i..];
+
+            // 1. Contracciones inglesas comunes ('s, 't, 're, 've, 'm, 'll, 'd)
+            if rest.starts_with('\'') && rest.len() >= 2 {
+                let lower2 = rest.get(0..2).map(|s| s.to_ascii_lowercase());
+                let lower3 = rest.get(0..3).map(|s| s.to_ascii_lowercase());
+                if matches!(lower3.as_deref(), Some("'re") | Some("'ve") | Some("'ll")) {
+                    pieces.push(&text[i..i + 3]);
+                    i += 3;
+                    continue;
+                }
+                if matches!(
+                    lower2.as_deref(),
+                    Some("'s") | Some("'t") | Some("'m") | Some("'d")
+                ) {
+                    pieces.push(&text[i..i + 2]);
+                    i += 2;
+                    continue;
+                }
+            }
+
+            // 2. Saltos de línea (\r\n o \n+)
+            if bytes[i] == b'\r' || bytes[i] == b'\n' {
+                let len = take_while_len(rest, |c| c == '\r' || c == '\n');
+                pieces.push(&text[i..i + len]);
+                i += len;
+                continue;
+            }
+
+            let mut chars = rest.char_indices();
+            let (_, first_ch) = chars.next().unwrap();
+
+            // 3. Espacio simple opcional seguido de letras, dígitos o puntuación
+            if first_ch == ' ' {
+                if let Some((next_off, next_ch)) = chars.next() {
+                    let after = &rest[next_off..];
+                    let extra = if next_ch.is_alphabetic() {
+                        Some(take_while_len(after, char::is_alphabetic))
+                    } else if next_ch.is_numeric() {
+                        Some(take_while_len(after, char::is_numeric))
+                    } else if !next_ch.is_whitespace() {
+                        Some(take_while_len(after, |c| {
+                            !c.is_whitespace() && !c.is_alphanumeric()
+                        }))
+                    } else {
+                        None
+                    };
+                    if let Some(body_len) = extra {
+                        let total = next_off + body_len;
+                        pieces.push(&text[i..i + total]);
+                        i += total;
+                        continue;
+                    }
+                }
+            }
+
+            // 4. Corrida de letras, dígitos, puntuación o espacios restantes
+            let len = if first_ch.is_alphabetic() {
+                take_while_len(rest, char::is_alphabetic)
+            } else if first_ch.is_numeric() {
+                take_while_len(rest, char::is_numeric)
+            } else if !first_ch.is_whitespace() {
+                take_while_len(rest, |c| !c.is_whitespace() && !c.is_alphanumeric())
+            } else {
+                take_while_len(rest, |c| c.is_whitespace() && c != '\r' && c != '\n')
+            };
+            pieces.push(&text[i..i + len]);
+            i += len;
+        }
+
+        pieces
+    }
+
+    /// Codifica texto a IDs de tokens usando Byte-Level BPE determinista ordenado por rango.
     pub fn encode(&self, text: &str) -> Vec<u32> {
         if text.is_empty() {
             return Vec::new();
@@ -391,6 +480,17 @@ impl GtokNativeTokenizer {
             }
         }
 
+        // Mapa de rangos de fusión: (left, right) -> (rank, target_id)
+        let rank_map: HashMap<(u32, u32), (usize, u32)> = if !self.merges.is_empty() {
+            let mut map = HashMap::with_capacity(self.merges.len());
+            for (rank, &(l, r, target)) in self.merges.iter().enumerate() {
+                map.entry((l, r)).or_insert((rank, target));
+            }
+            map
+        } else {
+            HashMap::new()
+        };
+
         let mut final_tokens: Vec<u32> = Vec::new();
 
         for (chunk, is_special) in chunks {
@@ -401,47 +501,71 @@ impl GtokNativeTokenizer {
                 continue;
             }
 
-            if let Some(&id) = self.token_to_id.get(chunk) {
-                final_tokens.push(id);
-                continue;
-            }
-
-            // Mapear bytes UTF-8 a caracteres estándar BPE
-            let mut tokens: Vec<u32> = Vec::with_capacity(chunk.len());
-            for &b in chunk.as_bytes() {
-                let unicode_char_str = &BYTE_TO_UNICODE[b as usize];
-                if let Some(&id) = self.token_to_id.get(unicode_char_str) {
-                    tokens.push(id);
-                } else {
-                    tokens.push(self.unk_id);
+            for piece in Self::pretokenize_bpe(chunk) {
+                // Mapear bytes UTF-8 a caracteres estándar BPE
+                let mut byte_unicode = String::with_capacity(piece.len() * 2);
+                let mut tokens: Vec<u32> = Vec::with_capacity(piece.len());
+                for &b in piece.as_bytes() {
+                    let unicode_char_str = &BYTE_TO_UNICODE[b as usize];
+                    byte_unicode.push_str(unicode_char_str);
+                    if let Some(&id) = self.token_to_id.get(unicode_char_str) {
+                        tokens.push(id);
+                    } else {
+                        tokens.push(self.unk_id);
+                    }
                 }
-            }
 
-            // BPE iterative merge loop
-            if tokens.len() > 1 && !self.merges_map.is_empty() {
-                loop {
-                    let mut best_pair = None;
-                    let mut best_idx = 0;
+                // Coincidencia exacta directa para pre-token individual
+                if let Some(&id) = self.token_to_id.get(&byte_unicode) {
+                    final_tokens.push(id);
+                    continue;
+                }
 
-                    for i in 0..(tokens.len() - 1) {
-                        let pair = (tokens[i], tokens[i + 1]);
-                        if let Some(&target) = self.merges_map.get(&pair) {
-                            best_pair = Some(target);
-                            best_idx = i;
+                // BPE iterativo por rango mínimo (el merge más temprano en self.merges gana)
+                if tokens.len() > 1 && !rank_map.is_empty() {
+                    loop {
+                        let mut best: Option<(usize, usize, u32)> = None;
+                        for i in 0..(tokens.len() - 1) {
+                            let pair = (tokens[i], tokens[i + 1]);
+                            if let Some(&(rank, target)) = rank_map.get(&pair) {
+                                if best.map_or(true, |(best_rank, _, _)| rank < best_rank) {
+                                    best = Some((rank, i, target));
+                                }
+                            }
+                        }
+
+                        if let Some((_, best_idx, target_id)) = best {
+                            tokens[best_idx] = target_id;
+                            tokens.remove(best_idx + 1);
+                        } else {
                             break;
                         }
                     }
+                } else if tokens.len() > 1 && !self.merges_map.is_empty() {
+                    loop {
+                        let mut best_pair = None;
+                        let mut best_idx = 0;
 
-                    if let Some(target_id) = best_pair {
-                        tokens[best_idx] = target_id;
-                        tokens.remove(best_idx + 1);
-                    } else {
-                        break;
+                        for i in 0..(tokens.len() - 1) {
+                            let pair = (tokens[i], tokens[i + 1]);
+                            if let Some(&target) = self.merges_map.get(&pair) {
+                                best_pair = Some(target);
+                                best_idx = i;
+                                break;
+                            }
+                        }
+
+                        if let Some(target_id) = best_pair {
+                            tokens[best_idx] = target_id;
+                            tokens.remove(best_idx + 1);
+                        } else {
+                            break;
+                        }
                     }
                 }
-            }
 
-            final_tokens.extend(tokens);
+                final_tokens.extend(tokens);
+            }
         }
 
         final_tokens
@@ -903,5 +1027,47 @@ mod tests {
         assert!(formatted_l3.contains("<|start_header_id|>system<|end_header_id|>"));
         assert!(formatted_l3.contains("<|start_header_id|>user<|end_header_id|>"));
         assert!(formatted_l3.ends_with("<|start_header_id|>assistant<|end_header_id|>\n\n"));
+    }
+
+    #[test]
+    fn test_gtok_pretokenize_and_rank_ordered_bpe() {
+        let mut vocab = vec![
+            "a".to_string(),
+            "b".to_string(),
+            "c".to_string(),
+            "Ġ".to_string(),
+            "ab".to_string(),
+            "bc".to_string(),
+            "abc".to_string(),
+        ];
+        let mut token_to_id = HashMap::new();
+        for (i, tok) in vocab.iter().enumerate() {
+            token_to_id.insert(tok.clone(), i as u32);
+        }
+        // Rank 0: (b, c) -> bc (5); Rank 1: (a, b) -> ab (4); Rank 2: (a, bc) -> abc (6)
+        // Left-to-right greedy would merge (a, b) first; rank-ordered MUST merge (b, c) first!
+        let merges = vec![(1, 2, 5), (0, 1, 4), (0, 5, 6)];
+        let mut merges_map = HashMap::new();
+        for &(l, r, t) in &merges {
+            merges_map.insert((l, r), t);
+        }
+        let tok = GtokNativeTokenizer {
+            vocab: std::mem::take(&mut vocab),
+            token_to_id,
+            merges,
+            merges_map,
+            bos_id: 0,
+            eos_id: 0,
+            unk_id: 0,
+            pad_id: 0,
+            extra_stop_ids: Vec::new(),
+            version: GTOK_VERSION,
+            flags: 0,
+        };
+
+        assert_eq!(tok.encode("abc"), vec![6]);
+
+        let pieces = GtokNativeTokenizer::pretokenize_bpe("What is 100°C?\nNext");
+        assert_eq!(pieces, vec!["What", " is", " 100", "°", "C", "?", "\n", "Next"]);
     }
 }

@@ -58,6 +58,7 @@ pub type FlatHeaderV3 = FlatHeaderV2;
 
 impl FlatHeaderV2 {
     pub const SIZE: usize = 4096;
+    pub const FLAG_TIED_EMBEDDINGS: u32 = 1 << 8;
 
     /// Lee el header desde un slice de bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, HeaderError> {

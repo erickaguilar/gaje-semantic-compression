@@ -200,10 +200,17 @@ pub fn export_flat_cmd(
             "   • Tiempo de guardado: {:.2} ms",
             write_time.as_secs_f64() * 1000.0
         );
+        let embd_desc = match model.embeddings.bit_depth() {
+            8 => "Q8_0",
+            4 => "Q4_0",
+            2 => "Q2_0",
+            32 => "FP32",
+            _ => "Otro",
+        };
         let format_desc = match quant_format {
-            3 => "Q2_0 (ADN 2-bit Cuaternario)",
-            2 => "Q8_0 (8-bit)",
-            _ => "Q4_0 Híbrido v2 (Embeddings FP32 + Cuerpo Q4_0)",
+            3 => "Q2_0 (ADN 2-bit Cuaternario)".to_string(),
+            2 => "Q8_0 (8-bit)".to_string(),
+            _ => format!("Q4_0 Híbrido v2 (Embeddings {} + Cuerpo Q4_0)", embd_desc),
         };
         let lm_format_desc = match model.lm_head.bit_depth() {
             8 => "Q8_0 (8-bit)",

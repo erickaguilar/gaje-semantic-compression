@@ -273,7 +273,34 @@ pub fn save_genomic_flat_q(
             &mut current_offset,
         );
     }
-    add_linear("lm_head", &model.lm_head, &mut tasks, &mut current_offset);
+    let mut tied_embeddings = false;
+    if let Some(embd_task) = tasks.first() {
+        let lm_anchors = model.lm_head.anchors_sparse_buffer();
+        let is_tied = embd_task.entry.name == "token_embd"
+            && embd_task.entry.bit_depth == model.lm_head.bit_depth() as usize
+            && embd_task.entry.out_features == model.lm_head.out_features
+            && embd_task.entry.in_features == model.lm_head.in_features
+            && embd_task.dna_data.as_ref() == model.lm_head.database_ref()
+            && embd_task.c_data.as_ref() == f32_u8(&model.lm_head.centroids)
+            && embd_task.anc_data.as_ref() == lm_anchors.as_slice()
+            && embd_task.bias_data.as_ref() == f32_u8(&model.lm_head.bias);
+        if is_tied {
+            tied_embeddings = true;
+            let mut tied_entry = embd_task.entry.clone();
+            tied_entry.name = "lm_head".to_string();
+            tasks.push(TensorWriteTask {
+                entry: tied_entry,
+                dna_data: Cow::Borrowed(&[]),
+                c_data: Cow::Borrowed(&[]),
+                anc_data: Cow::Borrowed(&[]),
+                bias_data: Cow::Borrowed(&[]),
+            });
+        } else {
+            add_linear("lm_head", &model.lm_head, &mut tasks, &mut current_offset);
+        }
+    } else {
+        add_linear("lm_head", &model.lm_head, &mut tasks, &mut current_offset);
+    }
     add_raw_f32(
         "output_norm",
         &model.output_norm,
@@ -344,7 +371,7 @@ pub fn save_genomic_flat_q(
     let header = FlatHeaderV2 {
         magic: *b"GAJE",
         version: 0x000908,
-        flags: 0x0003,
+        flags: 0x0003 | if tied_embeddings { FlatHeaderV2::FLAG_TIED_EMBEDDINGS } else { 0 },
         num_tensors: dir.len() as u32,
         meta_len: metadata_json.len() as u64,
         dir_len: dir_json.len() as u64,

@@ -84,6 +84,18 @@ impl GGUFLoader {
             GGMLType::Q4_0 => {
                 crate::compute::math::dequantize_q4_0_core(data, out_features, in_features)
             }
+            GGMLType::Q4_1 => {
+                crate::compute::math::dequantize_q4_1_core(data, out_features, in_features)
+            }
+            GGMLType::Q5_0 => {
+                crate::compute::math::dequantize_q5_0_core(data, out_features, in_features)
+            }
+            GGMLType::Q5_1 => {
+                crate::compute::math::dequantize_q5_1_core(data, out_features, in_features)
+            }
+            GGMLType::Q4_K => {
+                crate::compute::math::dequantize_q4_k_core(data, out_features, in_features)
+            }
             GGMLType::Q6_K => {
                 crate::compute::math::dequantize_q6_k_core(data, out_features, in_features)
             }
@@ -111,7 +123,21 @@ impl GGUFLoader {
                     (dna_bytes, Vec::new(), Vec::new())
                 }
             }
-            4 => crate::compute::math::genomize_4bit_core(&f32_data, block_size, anchor_threshold),
+            4 => {
+                if anchor_threshold <= 0.0 {
+                    let blocks = crate::compute::quantize::quantize_to_q4_0(&f32_data);
+                    let ptr = blocks.as_ptr() as *const u8;
+                    let len = blocks.len() * std::mem::size_of::<crate::io::header::Q4_0Block>();
+                    let dna_bytes = unsafe { std::slice::from_raw_parts(ptr, len).to_vec() };
+                    (dna_bytes, Vec::new(), Vec::new())
+                } else {
+                    crate::compute::math::genomize_4bit_core(
+                        &f32_data,
+                        block_size,
+                        anchor_threshold,
+                    )
+                }
+            }
             2 => crate::compute::math::genomize_f32_core(&f32_data, block_size, anchor_threshold, None),
             unsupported => {
                 return Err(std::io::Error::new(

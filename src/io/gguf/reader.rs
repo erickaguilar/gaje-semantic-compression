@@ -304,6 +304,18 @@ pub(crate) fn tensor_size_bytes(info: &GGUFTensorInfo) -> usize {
             // Q8_1: bloques de 32 elementos = 36 bytes.
             ((n_elements + 31) / 32 * 36) as usize
         }
+        GGMLType::Q4_K => {
+            // Q4_K: superbloques de 256 elementos = 144 bytes.
+            ((n_elements + 255) / 256 * 144) as usize
+        }
+        GGMLType::Q5_K => {
+            // Q5_K: superbloques de 256 elementos = 176 bytes.
+            ((n_elements + 255) / 256 * 176) as usize
+        }
+        GGMLType::Q6_K => {
+            // Q6_K: superbloques de 256 elementos = 210 bytes.
+            ((n_elements + 255) / 256 * 210) as usize
+        }
         _ => 0, // Fallback
     }
 }

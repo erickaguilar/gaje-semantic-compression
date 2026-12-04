@@ -1,7 +1,9 @@
 // =============================================================================
 // genomize — Genomización de f32/f16, 4-bit y cuantización toroidal
 // =============================================================================
+use crate::io::header::Q4_0Block;
 use half::f16;
+use rayon::prelude::*;
 use std::cmp::Ordering;
 
 pub fn genomize_f32_core(
@@ -527,6 +529,96 @@ mod tests {
         );
         assert_eq!(blocks_from_f32[0].qs, blocks_from_bf16[0].qs);
     }
+
+    #[test]
+    fn test_quantize_to_q4_0_fidelity() {
+        let mut original = vec![0.0f32; 64];
+        for (i, v) in original.iter_mut().enumerate() {
+            *v = (i as f32 - 31.5) * 0.05;
+        }
+
+        let blocks = quantize_to_q4_0(&original);
+        assert_eq!(blocks.len(), 2);
+
+        let mut dot_orig = 0.0f32;
+        let mut dot_dequant = 0.0f32;
+        let mut norm_o = 0.0f32;
+        let mut norm_d = 0.0f32;
+        for (i, &orig_val) in original.iter().enumerate() {
+            let dequant = blocks[i / 32].dequantize_weight(i % 32);
+            let diff = (orig_val - dequant).abs();
+            assert!(
+                diff < 0.12,
+                "Error Q4_0 en idx {}: orig={}, dequant={}, diff={}",
+                i,
+                orig_val,
+                dequant,
+                diff
+            );
+            dot_orig += orig_val * dequant;
+            dot_dequant += orig_val * orig_val;
+            norm_o += orig_val * orig_val;
+            norm_d += dequant * dequant;
+        }
+        let cos_sim = dot_orig / (norm_o.sqrt() * norm_d.sqrt());
+        assert!(cos_sim > 0.99, "CosSim Q4_0 demasiado bajo: {}", cos_sim);
+        let _ = dot_dequant;
+    }
+}
+
+/// Cuantiza un slice de pesos FP32 directamente a bloques `Q4_0Block` (20 bytes por 32 pesos:
+/// `scale: f16`, `min: f16`, `qs: [u8; 16]`, layout par=nibble bajo / impar=nibble alto).
+pub fn quantize_to_q4_0(weights: &[f32]) -> Vec<Q4_0Block> {
+    weights
+        .par_chunks(32)
+        .map(|chunk| {
+            let mut min_val = f32::MAX;
+            let mut max_val = f32::MIN;
+            for &w in chunk {
+                if w < min_val {
+                    min_val = w;
+                }
+                if w > max_val {
+                    max_val = w;
+                }
+            }
+            if chunk.len() < 32 {
+                if 0.0 < min_val {
+                    min_val = 0.0;
+                }
+                if 0.0 > max_val {
+                    max_val = 0.0;
+                }
+            }
+
+            let range = max_val - min_val;
+            let scale = if range > 1e-7 { range / 15.0 } else { 0.0 };
+            let inv_scale = if scale > 0.0 { 1.0 / scale } else { 0.0 };
+
+            let mut qs = [0u8; 16];
+            for k in 0..16 {
+                let w0 = if k * 2 < chunk.len() {
+                    chunk[k * 2]
+                } else {
+                    0.0
+                };
+                let w1 = if k * 2 + 1 < chunk.len() {
+                    chunk[k * 2 + 1]
+                } else {
+                    0.0
+                };
+                let q0 = ((w0 - min_val) * inv_scale).round().clamp(0.0, 15.0) as u8;
+                let q1 = ((w1 - min_val) * inv_scale).round().clamp(0.0, 15.0) as u8;
+                qs[k] = (q0 & 0x0F) | ((q1 & 0x0F) << 4);
+            }
+
+            Q4_0Block {
+                scale: f16::from_f32(scale),
+                min: f16::from_f32(min_val),
+                qs,
+            }
+        })
+        .collect()
 }
 
 

@@ -35,14 +35,15 @@ impl GGUFLoader {
         // Detectar si los pesos de entrada y salida están unidos (Tied Weights)
         let has_output_weight = self.reader.tensors.contains_key("output.weight");
 
-        // Si están unidos, aplicamos el threshold de anclas también a la entrada para mantener simetría
+        // Embeddings en Q8_0 (o 2-bit si el organismo es 2-bit) para preservar vocabulario sin inflar el archivo
+        let embd_bit_depth = if bit_depth == 2 { 2 } else { 8 };
         let embd_threshold = if has_output_weight {
             -1.0
         } else {
             anchor_threshold
         };
 
-        println!("   • Genomizando embeddings (token_embd)...");
+        println!("   • Genomizando embeddings (token_embd) en {} bits...", embd_bit_depth);
         let embd_dna = self.genomize_tensor(
             "token_embd.weight",
             block_size,
@@ -51,7 +52,7 @@ impl GGUFLoader {
             0,
             0,
             None,
-            bit_depth,
+            embd_bit_depth,
         )?;
 
         let mut blocks = Vec::new();
@@ -191,9 +192,9 @@ impl GGUFLoader {
                 lm_bit,
             )?
         } else {
-            // Tied Weights: si lm_head_bit_depth difiere de bit_depth, genomizar lm_head independientemente
+            // Tied Weights: si lm_head_bit_depth difiere de embd_bit_depth, genomizar lm_head independientemente
             if let Some(lm_bit) = lm_head_bit_depth {
-                if lm_bit != bit_depth {
+                if lm_bit != embd_bit_depth {
                     println!("   • Tied weights detectado: creando lm_head dedicado con {} bits...", lm_bit);
                     self.genomize_tensor(
                         "token_embd.weight",
