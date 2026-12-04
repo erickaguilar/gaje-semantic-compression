@@ -19,6 +19,7 @@ pub struct ServerConfig {
     pub static_dir: PathBuf,
     pub initial_model: Option<String>,
     pub chat_only: bool,
+    pub gpu_layers: usize,
 }
 
 impl Default for ServerConfig {
@@ -30,6 +31,7 @@ impl Default for ServerConfig {
             static_dir: PathBuf::from("examples/ui/web_ui"),
             initial_model: None,
             chat_only: false,
+            gpu_layers: 0,
         }
     }
 }
@@ -147,7 +149,10 @@ pub fn run_server(
     if !model_to_load.is_empty() && Path::new(&model_to_load).exists() {
         println!("📦 Precargando organismo activo: {}...", model_to_load);
         match load_model_and_tokenizer(&model_to_load) {
-            Ok((llm, tokenizer)) => {
+            Ok((mut llm, tokenizer)) => {
+                if config.gpu_layers > 0 {
+                    let _ = llm.offload_to_gpu(config.gpu_layers);
+                }
                 let name = Path::new(&model_to_load)
                     .file_name()
                     .unwrap_or_default()
@@ -780,7 +785,10 @@ pub fn run_server(
 
                 println!("🧬 [Carga Dinámica] Cargando modelo: {:?}", model_path);
                 match load_model_and_tokenizer(&model_path.to_string_lossy()) {
-                    Ok((llm, tokenizer)) => {
+                    Ok((mut llm, tokenizer)) => {
+                        if config.gpu_layers > 0 {
+                            let _ = llm.offload_to_gpu(config.gpu_layers);
+                        }
                         let name = model_path
                             .file_name()
                             .unwrap_or_default()

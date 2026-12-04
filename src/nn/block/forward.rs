@@ -11,9 +11,8 @@ impl RustGenomicBlock {
         if x.iter().any(|v| v.is_nan()) {
             return Err("Input x is NaN".into());
         }
-        // --- STAGE 1: ENTROPY ANALYSIS (Pilar 2) ---
-        let entropy = crate::compute::math::calculate_activation_entropy(&x);
-        let activate_rna = crate::compute::math::should_activate_rna(entropy, self.rna_threshold);
+        // En inferencia de producción (Q4_0) evitamos calcular entropía por token
+        let activate_rna = false;
 
         let is_gemma = self.act_fn == "geglu";
         let norm_offset = if is_gemma { 1.0 } else { 0.0 };
@@ -103,10 +102,9 @@ impl RustGenomicBlock {
         };
 
         let mut x_post = x;
-        x_post
-            .par_iter_mut()
-            .zip(projected_attn.par_iter())
-            .for_each(|(xi, &ai)| *xi += ai);
+        for (xi, &ai) in x_post.iter_mut().zip(projected_attn.iter()) {
+            *xi += ai;
+        }
 
         let x_ffn_n = unsafe {
             crate::compute::kernels::rms_norm_offset(&x_post, &self.ffn_norm, self.eps, norm_offset)
@@ -156,12 +154,21 @@ impl RustGenomicBlock {
             }
 
             if self.use_genomic_norm {
-                let rms = (ffn_out.par_iter().map(|&v| v * v).sum::<f32>() / ffn_out.len() as f32
-                    + self.eps)
-                    .sqrt();
+                let sum_sq: f32 = if ffn_out.len() >= 8192 {
+                    ffn_out.par_iter().map(|&v| v * v).sum()
+                } else {
+                    ffn_out.iter().map(|&v| v * v).sum()
+                };
+                let rms = (sum_sq / ffn_out.len() as f32 + self.eps).sqrt();
                 if rms > self.h_scale {
                     let s = self.h_scale / rms;
-                    ffn_out.par_iter_mut().for_each(|out| *out *= s);
+                    if ffn_out.len() >= 8192 {
+                        ffn_out.par_iter_mut().for_each(|out| *out *= s);
+                    } else {
+                        for out in &mut ffn_out {
+                            *out *= s;
+                        }
+                    }
                 }
             }
             self.w_down
@@ -174,10 +181,9 @@ impl RustGenomicBlock {
         }
 
         let mut final_out = x_post;
-        final_out
-            .par_iter_mut()
-            .zip(projected_ffn.par_iter())
-            .for_each(|(fi, &pi)| *fi += pi);
+        for (fi, &pi) in final_out.iter_mut().zip(projected_ffn.iter()) {
+            *fi += pi;
+        }
 
         #[cfg(debug_assertions)]
         if final_out.iter().any(|v| v.is_nan()) {

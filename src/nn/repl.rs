@@ -14,6 +14,7 @@ pub struct ReplConfig {
     pub repetition_penalty: f32,
     pub max_tokens: usize,
     pub system_prompt: String,
+    pub gpu_layers: usize,
 }
 
 impl Default for ReplConfig {
@@ -36,6 +37,7 @@ impl Default for ReplConfig {
             max_tokens: 256,
             system_prompt: "Eres GAJE AI, un asistente genómico soberano, conciso y útil."
                 .to_string(),
+            gpu_layers: 0,
         }
     }
 }
@@ -75,6 +77,11 @@ pub fn run_repl(
 
     let t0 = Instant::now();
     let (mut llm, tokenizer) = load_model_and_tokenizer(&config.model_path)?;
+    if config.gpu_layers > 0 {
+        if let Ok(n) = llm.offload_to_gpu(config.gpu_layers) {
+            println!("🎮 GPU Offload activado: {} capas solicitadas", n);
+        }
+    }
     let load_time = t0.elapsed();
 
     println!(

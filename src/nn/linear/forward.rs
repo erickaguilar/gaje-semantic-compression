@@ -168,6 +168,61 @@ impl GenomicLinear {
         Ok(outs)
     }
 
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    fn supports_dotprod_fastpath(&self) -> bool {
+        self.block_size == 32
+            && self.in_features % 32 == 0
+            && self.anchor_values.is_empty()
+            && matches!(
+                self.weight_db,
+                WeightDatabase::GenomicQ4_0(_) | WeightDatabase::GenomicQ8_0(_)
+            )
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    fn compute_single_row_dotprod(
+        &self,
+        i: usize,
+        x_q8: &[crate::compute::kernels::Q8InputBlock],
+        n_blocks: usize,
+    ) -> f32 {
+        let mut sum = match &self.weight_db {
+            WeightDatabase::GenomicQ4_0(db) => {
+                let row_off = i * n_blocks;
+                let db_slice = db.get(row_off..row_off + n_blocks).unwrap_or(&[]);
+                if !db_slice.is_empty() {
+                    unsafe {
+                        crate::compute::kernels::genomic_dot_product_q4_0_dotprod(
+                            db_slice, x_q8, n_blocks,
+                        )
+                    }
+                } else {
+                    0.0
+                }
+            }
+            WeightDatabase::GenomicQ8_0(db) => {
+                let row_off = i * n_blocks;
+                let db_slice = db.get(row_off..row_off + n_blocks).unwrap_or(&[]);
+                if !db_slice.is_empty() {
+                    unsafe {
+                        crate::compute::kernels::genomic_dot_product_q8_0_dotprod(
+                            db_slice, x_q8, n_blocks,
+                        )
+                    }
+                } else {
+                    0.0
+                }
+            }
+            _ => 0.0,
+        };
+        if let Some(&b_val) = self.bias.get(i) {
+            sum += b_val;
+        }
+        sum
+    }
+
     pub fn forward_core(
         &self,
         input: Vec<f32>,
@@ -176,21 +231,49 @@ impl GenomicLinear {
     ) -> Result<Vec<f32>, String> {
         let n_blocks = self.in_features / self.block_size;
         let m_factors = modulation_factors.unwrap_or([1.0f32; 4]);
-        // Procesar por bloques contiguos (una tarea rayon por rango), no una tarea
-        // por fila: para lineales grandes (p.ej. lm_head con vocab 151936) la
-        // sobrecarga de una tarea por fila era el cuello de botella del entrenamiento.
         let out = self.out_features;
         let mut results = vec![0.0f32; out];
-        let chunk_size = 64.max(out / (rayon::current_num_threads() * 4).max(1));
-        results
-            .par_chunks_mut(chunk_size)
-            .enumerate()
-            .for_each(|(c_idx, chunk)| {
-                let start = c_idx * chunk_size;
-                for (i, val) in chunk.iter_mut().enumerate() {
-                    *val = self.compute_single_row(start + i, &input, &m_factors, n_blocks);
+
+        #[cfg(target_arch = "aarch64")]
+        if std::arch::is_aarch64_feature_detected!("dotprod") && self.supports_dotprod_fastpath() {
+            let x_q8 = crate::compute::kernels::quantize_input_q8(&input);
+            if out * self.in_features < 131_072 {
+                for (i, val) in results.iter_mut().enumerate() {
+                    *val = self.compute_single_row_dotprod(i, &x_q8, n_blocks);
                 }
-            });
+            } else {
+                let threads = rayon::current_num_threads().max(1);
+                let chunk_size = 64.max((out + threads * 2 - 1) / (threads * 2));
+                results
+                    .par_chunks_mut(chunk_size)
+                    .enumerate()
+                    .for_each(|(c_idx, chunk)| {
+                        let start = c_idx * chunk_size;
+                        for (i, val) in chunk.iter_mut().enumerate() {
+                            *val = self.compute_single_row_dotprod(start + i, &x_q8, n_blocks);
+                        }
+                    });
+            }
+            return Ok(results);
+        }
+
+        if out * self.in_features < 131_072 {
+            for (i, val) in results.iter_mut().enumerate() {
+                *val = self.compute_single_row(i, &input, &m_factors, n_blocks);
+            }
+        } else {
+            let threads = rayon::current_num_threads().max(1);
+            let chunk_size = 64.max((out + threads * 2 - 1) / (threads * 2));
+            results
+                .par_chunks_mut(chunk_size)
+                .enumerate()
+                .for_each(|(c_idx, chunk)| {
+                    let start = c_idx * chunk_size;
+                    for (i, val) in chunk.iter_mut().enumerate() {
+                        *val = self.compute_single_row(start + i, &input, &m_factors, n_blocks);
+                    }
+                });
+        }
         Ok(results)
     }
 
@@ -223,7 +306,50 @@ impl GenomicLinear {
         let total = o1 + o2 + o3;
 
         let mut fused_out = vec![0.0f32; total];
-        let chunk_size = 64.max(total / (rayon::current_num_threads() * 4).max(1));
+        let threads = rayon::current_num_threads().max(1);
+        let chunk_size = 64.max((total + threads * 2 - 1) / (threads * 2));
+
+        #[cfg(target_arch = "aarch64")]
+        if std::arch::is_aarch64_feature_detected!("dotprod")
+            && l1.supports_dotprod_fastpath()
+            && l2.supports_dotprod_fastpath()
+            && l3.supports_dotprod_fastpath()
+        {
+            let x_q8 = crate::compute::kernels::quantize_input_q8(input);
+            if total * l1.in_features < 131_072 {
+                for (idx, val) in fused_out.iter_mut().enumerate() {
+                    *val = if idx < o1 {
+                        l1.compute_single_row_dotprod(idx, &x_q8, n_blocks)
+                    } else if idx < o1 + o2 {
+                        l2.compute_single_row_dotprod(idx - o1, &x_q8, n_blocks)
+                    } else {
+                        l3.compute_single_row_dotprod(idx - o1 - o2, &x_q8, n_blocks)
+                    };
+                }
+            } else {
+                fused_out
+                    .par_chunks_mut(chunk_size)
+                    .enumerate()
+                    .for_each(|(c_idx, chunk)| {
+                        let start = c_idx * chunk_size;
+                        for (i, val) in chunk.iter_mut().enumerate() {
+                            let idx = start + i;
+                            *val = if idx < o1 {
+                                l1.compute_single_row_dotprod(idx, &x_q8, n_blocks)
+                            } else if idx < o1 + o2 {
+                                l2.compute_single_row_dotprod(idx - o1, &x_q8, n_blocks)
+                            } else {
+                                l3.compute_single_row_dotprod(idx - o1 - o2, &x_q8, n_blocks)
+                            };
+                        }
+                    });
+            }
+            let res1 = fused_out[0..o1].to_vec();
+            let res2 = fused_out[o1..o1 + o2].to_vec();
+            let res3 = fused_out[o1 + o2..total].to_vec();
+            return Ok((res1, res2, res3));
+        }
+
         fused_out
             .par_chunks_mut(chunk_size)
             .enumerate()
@@ -260,7 +386,44 @@ impl GenomicLinear {
         let total = o1 + o2;
 
         let mut fused_out = vec![0.0f32; total];
-        let chunk_size = 64.max(total / (rayon::current_num_threads() * 4).max(1));
+        let threads = rayon::current_num_threads().max(1);
+        let chunk_size = 64.max((total + threads * 2 - 1) / (threads * 2));
+
+        #[cfg(target_arch = "aarch64")]
+        if std::arch::is_aarch64_feature_detected!("dotprod")
+            && l1.supports_dotprod_fastpath()
+            && l2.supports_dotprod_fastpath()
+        {
+            let x_q8 = crate::compute::kernels::quantize_input_q8(input);
+            if total * l1.in_features < 131_072 {
+                for (idx, val) in fused_out.iter_mut().enumerate() {
+                    *val = if idx < o1 {
+                        l1.compute_single_row_dotprod(idx, &x_q8, n_blocks)
+                    } else {
+                        l2.compute_single_row_dotprod(idx - o1, &x_q8, n_blocks)
+                    };
+                }
+            } else {
+                fused_out
+                    .par_chunks_mut(chunk_size)
+                    .enumerate()
+                    .for_each(|(c_idx, chunk)| {
+                        let start = c_idx * chunk_size;
+                        for (i, val) in chunk.iter_mut().enumerate() {
+                            let idx = start + i;
+                            *val = if idx < o1 {
+                                l1.compute_single_row_dotprod(idx, &x_q8, n_blocks)
+                            } else {
+                                l2.compute_single_row_dotprod(idx - o1, &x_q8, n_blocks)
+                            };
+                        }
+                    });
+            }
+            let res1 = fused_out[0..o1].to_vec();
+            let res2 = fused_out[o1..total].to_vec();
+            return Ok((res1, res2));
+        }
+
         fused_out
             .par_chunks_mut(chunk_size)
             .enumerate()

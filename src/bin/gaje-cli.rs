@@ -40,6 +40,10 @@ struct Cli {
     /// Límite máximo de nuevos tokens generados
     #[arg(long, global = true, default_value_t = 256)]
     max_tokens: usize,
+
+    /// Número de capas a descargar en GPU (Vulkan/WGPU)
+    #[arg(long, global = true, default_value_t = 0)]
+    gpu_layers: usize,
 }
 
 #[derive(Subcommand, Debug)]
@@ -197,6 +201,10 @@ struct ChatArgs {
         default_value = "Eres GAJE AI, un asistente genómico soberano, conciso y útil."
     )]
     system: String,
+
+    /// Capas a descargar en GPU (Vulkan/WGPU)
+    #[arg(long, default_value_t = 0)]
+    gpu_layers: usize,
 }
 
 #[derive(Args, Debug)]
@@ -224,6 +232,10 @@ struct ServeArgs {
     /// Modo ultra-ligero para móviles y edge (omite docs y grafos)
     #[arg(long)]
     chat_only: bool,
+
+    /// Capas a descargar en GPU (Vulkan/WGPU)
+    #[arg(long, default_value_t = 0)]
+    gpu_layers: usize,
 }
 
 #[derive(Args, Debug)]
@@ -313,6 +325,10 @@ struct BenchArgs {
     /// Ruta de archivo para exportar el reporte (ej. docs/reports/BENCHMARK_OFFICIAL.md)
     #[arg(short, long)]
     output: Option<String>,
+
+    /// Capas a descargar en GPU (Vulkan/WGPU)
+    #[arg(long, default_value_t = 0)]
+    gpu_layers: usize,
 }
 
 #[derive(Args, Debug)]
@@ -661,6 +677,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 static_dir: PathBuf::from(serve_args.static_dir),
                 initial_model: serve_args.model,
                 chat_only: serve_args.chat_only,
+                gpu_layers: serve_args.gpu_layers.max(cli.gpu_layers),
             };
             _impl::server::run_server(config, running)?;
             Ok(())
@@ -671,6 +688,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         Some(Commands::Chat(chat_args)) => {
             let model_path = resolve_default_model(chat_args.model);
+            let gpu_layers = chat_args.gpu_layers.max(cli.gpu_layers);
             if let Some(prompt) = chat_args.prompt {
                 run_single_prompt(
                     &model_path,
@@ -678,6 +696,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     chat_args.temperature,
                     chat_args.repetition_penalty,
                     chat_args.max_tokens,
+                    gpu_layers,
                 )?;
             } else {
                 let config = ReplConfig {
@@ -686,6 +705,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     repetition_penalty: chat_args.repetition_penalty,
                     max_tokens: chat_args.max_tokens,
                     system_prompt: chat_args.system,
+                    gpu_layers,
                 };
                 repl::run_repl(config, running)?;
             }
@@ -693,7 +713,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         Some(Commands::Benchmark(bench_args)) => {
             let model_path = resolve_default_model(bench_args.model);
-            cli_tools::benchmark_cmd(
+            let gpu_layers = bench_args.gpu_layers.max(cli.gpu_layers);
+            cli_tools::benchmark_cmd_with_gpu(
                 &model_path,
                 &bench_args.suite,
                 bench_args.prompt.as_deref(),
@@ -701,6 +722,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 bench_args.corpus.as_deref(),
                 &bench_args.format,
                 bench_args.output.as_deref(),
+                gpu_layers,
             )?;
             Ok(())
         }
@@ -758,6 +780,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     cli.temperature,
                     cli.repetition_penalty,
                     cli.max_tokens,
+                    cli.gpu_layers,
                 )?;
             } else {
                 // Iniciar REPL por defecto
@@ -767,6 +790,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     temperature: cli.temperature,
                     repetition_penalty: cli.repetition_penalty,
                     max_tokens: cli.max_tokens,
+                    gpu_layers: cli.gpu_layers,
                     ..Default::default()
                 };
                 repl::run_repl(config, running)?;
@@ -782,10 +806,16 @@ fn run_single_prompt(
     temperature: f32,
     repetition_penalty: f32,
     max_tokens: usize,
+    gpu_layers: usize,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("📦 Cargando modelo: {}...", model_path);
     let t0 = Instant::now();
     let (mut llm, tokenizer) = repl::load_model_and_tokenizer(model_path)?;
+    if gpu_layers > 0 {
+        if let Ok(actual) = llm.offload_to_gpu(gpu_layers) {
+            println!("🎮 GPU Offload activado: {} capas", actual);
+        }
+    }
     let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
     println!("✅ Modelo listo en {:.2} ms", load_ms);
 

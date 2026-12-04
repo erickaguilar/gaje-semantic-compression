@@ -329,6 +329,29 @@ pub fn benchmark_cmd(
     format_type: &str,
     output_path_opt: Option<&str>,
 ) -> Result<(), String> {
+    benchmark_cmd_with_gpu(
+        model_path,
+        suite,
+        custom_prompt_opt,
+        max_tokens,
+        corpus_opt,
+        format_type,
+        output_path_opt,
+        0,
+    )
+}
+
+/// ⏱️ Variante de `benchmark_cmd` con offload opcional de capas a GPU Vulkan/WGPU
+pub fn benchmark_cmd_with_gpu(
+    model_path: &str,
+    suite: &str,
+    custom_prompt_opt: Option<&str>,
+    max_tokens: usize,
+    corpus_opt: Option<&str>,
+    format_type: &str,
+    output_path_opt: Option<&str>,
+    gpu_layers: usize,
+) -> Result<(), String> {
     println!(
         "\n🧬 ==============================================================================="
     );
@@ -339,6 +362,10 @@ pub fn benchmark_cmd(
 
     let t0 = Instant::now();
     let (mut llm, tokenizer) = load_model_and_tokenizer(model_path)?;
+    if gpu_layers > 0 {
+        let actual = llm.offload_to_gpu(gpu_layers)?;
+        println!("   • GPU Offload:          {} capas (Vulkan/WGPU)", actual);
+    }
     let load_time_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let initial_rss = get_resident_set_size_mb();
     println!("   • Tiempo de Carga Mmap: {:.2} ms", load_time_ms);

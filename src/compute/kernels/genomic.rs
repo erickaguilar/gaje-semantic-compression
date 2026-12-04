@@ -338,6 +338,40 @@ pub unsafe fn genomic_dot_product_q4_0_avx2(
     }
 }
 
+/// Bloque pre-cuantizado de activaciones/entrada en INT8 para kernels ARMv8.2-A `dotprod`.
+#[derive(Clone, Copy, Debug)]
+pub struct Q8InputBlock {
+    pub scale: f32,
+    pub sum: f32,
+    pub qs: [i8; 32],
+}
+
+/// Pre-cuantiza un vector de entrada FP32 en bloques de 32 elementos INT8 una sola vez por proyección.
+#[inline]
+pub fn quantize_input_q8(input: &[f32]) -> Vec<Q8InputBlock> {
+    input
+        .chunks(32)
+        .map(|chunk| {
+            let mut max_abs = 0.0f32;
+            let mut sum = 0.0f32;
+            for &v in chunk {
+                sum += v;
+                let a = v.abs();
+                if a > max_abs {
+                    max_abs = a;
+                }
+            }
+            let scale = if max_abs > 0.0 { max_abs / 127.0 } else { 0.0 };
+            let inv_scale = if scale > 0.0 { 1.0 / scale } else { 0.0 };
+            let mut qs = [0i8; 32];
+            for (k, &v) in chunk.iter().enumerate() {
+                qs[k] = (v * inv_scale).round().clamp(-127.0, 127.0) as i8;
+            }
+            Q8InputBlock { scale, sum, qs }
+        })
+        .collect()
+}
+
 /// Implementación optimizada de producto punto para formato Q8_0.
 #[inline(always)]
 pub unsafe fn genomic_dot_product_q8_0(
@@ -352,22 +386,181 @@ pub unsafe fn genomic_dot_product_q8_0(
         }
     }
 
-    // Fallback escalar
+    #[cfg(target_arch = "aarch64")]
+    {
+        return genomic_dot_product_q8_0_neon(blocks, input, n_blocks);
+    }
+
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        // Fallback escalar
+        let mut total_sum = 0.0f32;
+
+        for j in 0..n_blocks {
+            let block = &blocks[j];
+            let scale = block.scale.to_f32();
+            let input_offset = j * 32;
+
+            let mut sum_q_in = 0.0f32;
+            for k in 0..32 {
+                let q = block.qs[k] as f32;
+                let x = *input.get_unchecked(input_offset + k);
+                sum_q_in += q * x;
+            }
+
+            total_sum += sum_q_in * scale;
+        }
+
+        if total_sum.abs() < 1e-6 {
+            0.0
+        } else {
+            total_sum
+        }
+    }
+}
+
+/// # Safety
+/// Kernel ARM NEON para bloques Q8_0 con 4 acumuladores independientes y escala factorizada por bloque.
+#[cfg(target_arch = "aarch64")]
+pub unsafe fn genomic_dot_product_q8_0_neon(
+    blocks: &[crate::io::header::Q8_0Block],
+    input: &[f32],
+    n_blocks: usize,
+) -> f32 {
     let mut total_sum = 0.0f32;
 
     for j in 0..n_blocks {
-        let block = &blocks[j];
-        let scale = block.scale.to_f32();
+        let block = blocks.get_unchecked(j);
+        let scale = { block.scale }.to_f32();
         let input_offset = j * 32;
+        let q_ptr = block.qs.as_ptr();
+        let x_ptr = input.as_ptr().add(input_offset);
 
-        let mut sum_q_in = 0.0f32;
-        for k in 0..32 {
-            let q = block.qs[k] as f32;
-            let x = *input.get_unchecked(input_offset + k);
-            sum_q_in += q * x;
-        }
+        let w_lo = vld1q_s8(q_ptr);
+        let w_hi = vld1q_s8(q_ptr.add(16));
 
-        total_sum += sum_q_in * scale;
+        let lo_16_0 = vmovl_s8(vget_low_s8(w_lo));
+        let lo_16_1 = vmovl_s8(vget_high_s8(w_lo));
+        let hi_16_0 = vmovl_s8(vget_low_s8(w_hi));
+        let hi_16_1 = vmovl_s8(vget_high_s8(w_hi));
+
+        let mut acc0 = vmulq_f32(
+            vcvtq_f32_s32(vmovl_s16(vget_low_s16(lo_16_0))),
+            vld1q_f32(x_ptr),
+        );
+        let mut acc1 = vmulq_f32(
+            vcvtq_f32_s32(vmovl_s16(vget_high_s16(lo_16_0))),
+            vld1q_f32(x_ptr.add(4)),
+        );
+        let mut acc2 = vmulq_f32(
+            vcvtq_f32_s32(vmovl_s16(vget_low_s16(lo_16_1))),
+            vld1q_f32(x_ptr.add(8)),
+        );
+        let mut acc3 = vmulq_f32(
+            vcvtq_f32_s32(vmovl_s16(vget_high_s16(lo_16_1))),
+            vld1q_f32(x_ptr.add(12)),
+        );
+
+        acc0 = vfmaq_f32(
+            acc0,
+            vcvtq_f32_s32(vmovl_s16(vget_low_s16(hi_16_0))),
+            vld1q_f32(x_ptr.add(16)),
+        );
+        acc1 = vfmaq_f32(
+            acc1,
+            vcvtq_f32_s32(vmovl_s16(vget_high_s16(hi_16_0))),
+            vld1q_f32(x_ptr.add(20)),
+        );
+        acc2 = vfmaq_f32(
+            acc2,
+            vcvtq_f32_s32(vmovl_s16(vget_low_s16(hi_16_1))),
+            vld1q_f32(x_ptr.add(24)),
+        );
+        acc3 = vfmaq_f32(
+            acc3,
+            vcvtq_f32_s32(vmovl_s16(vget_high_s16(hi_16_1))),
+            vld1q_f32(x_ptr.add(28)),
+        );
+
+        let sum01 = vaddq_f32(acc0, acc1);
+        let sum23 = vaddq_f32(acc2, acc3);
+        let block_dot = vaddvq_f32(vaddq_f32(sum01, sum23));
+        total_sum += block_dot * scale;
+    }
+
+    if total_sum.abs() < 1e-6 {
+        0.0
+    } else {
+        total_sum
+    }
+}
+
+/// # Safety
+/// Kernel ARMv8.2-A `dotprod` (`vdotq_s32`) para bloques Q4_0 con entrada pre-cuantizada INT8.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "dotprod")]
+pub unsafe fn genomic_dot_product_q4_0_dotprod(
+    blocks: &[crate::io::header::Q4_0Block],
+    x_blocks: &[Q8InputBlock],
+    n_blocks: usize,
+) -> f32 {
+    let mut total_sum = 0.0f32;
+    let mask_low = vdupq_n_u8(0x0F);
+
+    for j in 0..n_blocks {
+        let block = blocks.get_unchecked(j);
+        let x_blk = x_blocks.get_unchecked(j);
+        let w_scale = { block.scale }.to_f32();
+        let w_min = { block.min }.to_f32();
+
+        let v_qs = vld1q_u8(block.qs.as_ptr());
+        let low = vandq_u8(v_qs, mask_low);
+        let high = vshrq_n_u8(v_qs, 4);
+
+        let q_lo = vreinterpretq_s8_u8(vzip1q_u8(low, high));
+        let q_hi = vreinterpretq_s8_u8(vzip2q_u8(low, high));
+
+        let x_lo = vld1q_s8(x_blk.qs.as_ptr());
+        let x_hi = vld1q_s8(x_blk.qs.as_ptr().add(16));
+
+        let dot = vdotq_s32(vdotq_s32(vdupq_n_s32(0), q_lo, x_lo), q_hi, x_hi);
+        let dot_i32 = vaddvq_s32(dot);
+
+        total_sum += (dot_i32 as f32) * (w_scale * x_blk.scale) + w_min * x_blk.sum;
+    }
+
+    if total_sum.abs() < 1e-6 {
+        0.0
+    } else {
+        total_sum
+    }
+}
+
+/// # Safety
+/// Kernel ARMv8.2-A `dotprod` (`vdotq_s32`) para bloques Q8_0 con entrada pre-cuantizada INT8.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "dotprod")]
+pub unsafe fn genomic_dot_product_q8_0_dotprod(
+    blocks: &[crate::io::header::Q8_0Block],
+    x_blocks: &[Q8InputBlock],
+    n_blocks: usize,
+) -> f32 {
+    let mut total_sum = 0.0f32;
+
+    for j in 0..n_blocks {
+        let block = blocks.get_unchecked(j);
+        let x_blk = x_blocks.get_unchecked(j);
+        let w_scale = { block.scale }.to_f32();
+
+        let w_lo = vld1q_s8(block.qs.as_ptr());
+        let w_hi = vld1q_s8(block.qs.as_ptr().add(16));
+        let x_lo = vld1q_s8(x_blk.qs.as_ptr());
+        let x_hi = vld1q_s8(x_blk.qs.as_ptr().add(16));
+
+        let dot = vdotq_s32(vdotq_s32(vdupq_n_s32(0), w_lo, x_lo), w_hi, x_hi);
+        let dot_i32 = vaddvq_s32(dot);
+
+        total_sum += (dot_i32 as f32) * (w_scale * x_blk.scale);
     }
 
     if total_sum.abs() < 1e-6 {
@@ -585,87 +778,69 @@ pub unsafe fn genomic_dot_product_q2_0_avx2(
 
 /// # Safety
 /// Kernel de-cuantización y producto punto ARM NEON para bloques Q4_0
+/// con escala/mínimo factorizados por bloque y 4 acumuladores independientes.
 #[cfg(target_arch = "aarch64")]
 pub unsafe fn genomic_dot_product_q4_0_neon(
     blocks: &[crate::io::header::Q4_0Block],
     input: &[f32],
     n_blocks: usize,
 ) -> f32 {
-    let mut acc = vdupq_n_f32(0.0);
+    let mut total_sum = 0.0f32;
     let mask_low = vdupq_n_u8(0x0F);
 
     for j in 0..n_blocks {
         let block = blocks.get_unchecked(j);
-        let scale = block.scale.to_f32();
-        let min = block.min.to_f32();
-
-        let v_scale = vdupq_n_f32(scale);
-        let v_min = vdupq_n_f32(min);
-
+        let scale = { block.scale }.to_f32();
+        let min = { block.min }.to_f32();
         let input_offset = j * 32;
+        let x_ptr = input.as_ptr().add(input_offset);
 
         let v_qs = vld1q_u8(block.qs.as_ptr());
-
         let low_nibbles = vandq_u8(v_qs, mask_low);
         let high_nibbles = vshrq_n_u8(v_qs, 4);
 
         let interleaved_lo = vzip1q_u8(low_nibbles, high_nibbles);
         let interleaved_hi = vzip2q_u8(low_nibbles, high_nibbles);
 
-        // lo: 0..7
         let u16_lo_0 = vmovl_u8(vget_low_u8(interleaved_lo));
-        let q_0 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_lo_0)));
-        let dequant_0 = vfmaq_f32(v_min, q_0, v_scale);
-        let x_0 = vld1q_f32(input.as_ptr().add(input_offset));
-        acc = vfmaq_f32(acc, dequant_0, x_0);
-
-        let q_1 = vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_lo_0)));
-        let dequant_1 = vfmaq_f32(v_min, q_1, v_scale);
-        let x_1 = vld1q_f32(input.as_ptr().add(input_offset + 4));
-        acc = vfmaq_f32(acc, dequant_1, x_1);
-
-        // lo: 8..15
         let u16_lo_1 = vmovl_u8(vget_high_u8(interleaved_lo));
-        let q_2 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_lo_1)));
-        let dequant_2 = vfmaq_f32(v_min, q_2, v_scale);
-        let x_2 = vld1q_f32(input.as_ptr().add(input_offset + 8));
-        acc = vfmaq_f32(acc, dequant_2, x_2);
-
-        let q_3 = vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_lo_1)));
-        let dequant_3 = vfmaq_f32(v_min, q_3, v_scale);
-        let x_3 = vld1q_f32(input.as_ptr().add(input_offset + 12));
-        acc = vfmaq_f32(acc, dequant_3, x_3);
-
-        // hi: 16..23
         let u16_hi_0 = vmovl_u8(vget_low_u8(interleaved_hi));
-        let q_4 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_hi_0)));
-        let dequant_4 = vfmaq_f32(v_min, q_4, v_scale);
-        let x_4 = vld1q_f32(input.as_ptr().add(input_offset + 16));
-        acc = vfmaq_f32(acc, dequant_4, x_4);
-
-        let q_5 = vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_hi_0)));
-        let dequant_5 = vfmaq_f32(v_min, q_5, v_scale);
-        let x_5 = vld1q_f32(input.as_ptr().add(input_offset + 20));
-        acc = vfmaq_f32(acc, dequant_5, x_5);
-
-        // hi: 24..31
         let u16_hi_1 = vmovl_u8(vget_high_u8(interleaved_hi));
-        let q_6 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_hi_1)));
-        let dequant_6 = vfmaq_f32(v_min, q_6, v_scale);
-        let x_6 = vld1q_f32(input.as_ptr().add(input_offset + 24));
-        acc = vfmaq_f32(acc, dequant_6, x_6);
 
-        let q_7 = vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_hi_1)));
-        let dequant_7 = vfmaq_f32(v_min, q_7, v_scale);
-        let x_7 = vld1q_f32(input.as_ptr().add(input_offset + 28));
-        acc = vfmaq_f32(acc, dequant_7, x_7);
+        let x_0 = vld1q_f32(x_ptr);
+        let x_1 = vld1q_f32(x_ptr.add(4));
+        let x_2 = vld1q_f32(x_ptr.add(8));
+        let x_3 = vld1q_f32(x_ptr.add(12));
+        let x_4 = vld1q_f32(x_ptr.add(16));
+        let x_5 = vld1q_f32(x_ptr.add(20));
+        let x_6 = vld1q_f32(x_ptr.add(24));
+        let x_7 = vld1q_f32(x_ptr.add(28));
+
+        let mut acc_q0 = vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_lo_0))), x_0);
+        let mut acc_q1 = vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_lo_0))), x_1);
+        let mut acc_q2 = vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_lo_1))), x_2);
+        let mut acc_q3 = vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_lo_1))), x_3);
+
+        acc_q0 = vfmaq_f32(acc_q0, vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_hi_0))), x_4);
+        acc_q1 = vfmaq_f32(acc_q1, vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_hi_0))), x_5);
+        acc_q2 = vfmaq_f32(acc_q2, vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_hi_1))), x_6);
+        acc_q3 = vfmaq_f32(acc_q3, vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_hi_1))), x_7);
+
+        let sum_x0 = vaddq_f32(x_0, x_4);
+        let sum_x1 = vaddq_f32(x_1, x_5);
+        let sum_x2 = vaddq_f32(x_2, x_6);
+        let sum_x3 = vaddq_f32(x_3, x_7);
+
+        let sum_q = vaddvq_f32(vaddq_f32(vaddq_f32(acc_q0, acc_q1), vaddq_f32(acc_q2, acc_q3)));
+        let sum_in = vaddvq_f32(vaddq_f32(vaddq_f32(sum_x0, sum_x1), vaddq_f32(sum_x2, sum_x3)));
+
+        total_sum += sum_q * scale + sum_in * min;
     }
 
-    let total = vaddvq_f32(acc);
-    if total.abs() < 1e-6 {
+    if total_sum.abs() < 1e-6 {
         0.0
     } else {
-        total
+        total_sum
     }
 }
 
@@ -822,4 +997,63 @@ pub fn gemv_q4_0(
         }
         *out_ptr = row_sum;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_q4_0_and_q8_0_kernel_parity() {
+        let mut weights = vec![0.0f32; 128];
+        let mut input = vec![0.0f32; 128];
+        for i in 0..128 {
+            weights[i] = ((i as f32 * 0.37).sin()) * 0.5;
+            input[i] = ((i as f32 * 0.23).cos()) * 0.8;
+        }
+
+        let q4_blocks = crate::compute::quantize::quantize_to_q4_0(&weights);
+        let q8_blocks = crate::compute::quantize::quantize_to_q8_0(&weights);
+
+        let mut expected_q4 = 0.0f32;
+        let mut expected_q8 = 0.0f32;
+        for (i, &x) in input.iter().enumerate() {
+            expected_q4 += q4_blocks[i / 32].dequantize_weight(i % 32) * x;
+            expected_q8 += q8_blocks[i / 32].dequantize_weight(i % 32) * x;
+        }
+
+        let got_q4 = unsafe { genomic_dot_product_q4_0(&q4_blocks, &input, 4) };
+        let got_q8 = unsafe { genomic_dot_product_q8_0(&q8_blocks, &input, 4) };
+        assert!(
+            (got_q4 - expected_q4).abs() < 1e-3,
+            "Q4_0 mismatch: got={} expected={}",
+            got_q4,
+            expected_q4
+        );
+        assert!(
+            (got_q8 - expected_q8).abs() < 1e-3,
+            "Q8_0 mismatch: got={} expected={}",
+            got_q8,
+            expected_q8
+        );
+
+        #[cfg(target_arch = "aarch64")]
+        if std::arch::is_aarch64_feature_detected!("dotprod") {
+            let x_q8 = quantize_input_q8(&input);
+            let dot_q4 = unsafe { genomic_dot_product_q4_0_dotprod(&q4_blocks, &x_q8, 4) };
+            let dot_q8 = unsafe { genomic_dot_product_q8_0_dotprod(&q8_blocks, &x_q8, 4) };
+            assert!(
+                (dot_q4 - expected_q4).abs() < 0.05,
+                "Q4_0 dotprod mismatch: got={} expected={}",
+                dot_q4,
+                expected_q4
+            );
+            assert!(
+                (dot_q8 - expected_q8).abs() < 0.05,
+                "Q8_0 dotprod mismatch: got={} expected={}",
+                dot_q8,
+                expected_q8
+            );
+        }
+    }
 }

@@ -96,39 +96,41 @@ impl GenomicAttention {
         self.k_cache.push(k_rope);
         self.v_cache.push(v_buf);
         let seq_len = self.k_cache.len();
-        let heads_out: Vec<Vec<f32>> = (0..n_head)
-            .into_par_iter()
-            .map(|h| {
-                let kv_h = h / n_groups;
-                let kv_h_off = kv_h * head_dim;
-                let q_slice = &q_rope[h * head_dim..(h + 1) * head_dim];
-                let mut scores = vec![0.0f32; seq_len];
-                let mut max_s = -f32::INFINITY;
-                for t in 0..seq_len {
-                    let k_head = &self.k_cache[t][kv_h_off..kv_h_off + head_dim];
-                    let s = unsafe { dot_product(q_slice, k_head) } * scale;
-                    scores[t] = s;
-                    if s > max_s {
-                        max_s = s;
-                    }
+        let compute_head = |h: usize| -> Vec<f32> {
+            let kv_h = h / n_groups;
+            let kv_h_off = kv_h * head_dim;
+            let q_slice = &q_rope[h * head_dim..(h + 1) * head_dim];
+            let mut scores = vec![0.0f32; seq_len];
+            let mut max_s = -f32::INFINITY;
+            for t in 0..seq_len {
+                let k_head = &self.k_cache[t][kv_h_off..kv_h_off + head_dim];
+                let s = unsafe { dot_product(q_slice, k_head) } * scale;
+                scores[t] = s;
+                if s > max_s {
+                    max_s = s;
                 }
-                let mut sum_e = 0.0f32;
-                for t in 0..seq_len {
-                    scores[t] = (scores[t] - max_s).exp();
-                    sum_e += scores[t];
+            }
+            let mut sum_e = 0.0f32;
+            for t in 0..seq_len {
+                scores[t] = (scores[t] - max_s).exp();
+                sum_e += scores[t];
+            }
+            let inv_s = 1.0 / (sum_e + 1e-12);
+            let mut head_out = vec![0.0f32; head_dim];
+            for t in 0..seq_len {
+                let w = scores[t] * inv_s;
+                let v_head = &self.v_cache[t][kv_h_off..kv_h_off + head_dim];
+                for i in 0..head_dim {
+                    head_out[i] += w * v_head[i];
                 }
-                let inv_s = 1.0 / (sum_e + 1e-12);
-                let mut head_out = vec![0.0f32; head_dim];
-                for t in 0..seq_len {
-                    let w = scores[t] * inv_s;
-                    let v_head = &self.v_cache[t][kv_h_off..kv_h_off + head_dim];
-                    for i in 0..head_dim {
-                        head_out[i] += w * v_head[i];
-                    }
-                }
-                head_out
-            })
-            .collect();
+            }
+            head_out
+        };
+        let heads_out: Vec<Vec<f32>> = if n_head * seq_len < 4096 {
+            (0..n_head).map(compute_head).collect()
+        } else {
+            (0..n_head).into_par_iter().map(compute_head).collect()
+        };
 
         let mut attn_out = vec![0.0f32; n_head * head_dim];
         for h in 0..n_head {
@@ -189,40 +191,42 @@ impl GenomicAttention {
         self.v_cache.push(v);
         let seq_len = self.k_cache.len();
 
-        let heads_out: Vec<(Vec<f32>, Vec<f32>)> = (0..n_head)
-            .into_par_iter()
-            .map(|h| {
-                let kv_h = h / n_groups;
-                let kv_h_off = kv_h * head_dim;
-                let q_slice = &q_rope[h * head_dim..(h + 1) * head_dim];
-                let mut scores = vec![0.0f32; seq_len];
-                let mut max_s = -f32::INFINITY;
-                for t in 0..seq_len {
-                    let k_head = &self.k_cache[t][kv_h_off..kv_h_off + head_dim];
-                    let s = unsafe { dot_product(q_slice, k_head) } * scale;
-                    scores[t] = s;
-                    if s > max_s {
-                        max_s = s;
-                    }
+        let compute_head_cached = |h: usize| -> (Vec<f32>, Vec<f32>) {
+            let kv_h = h / n_groups;
+            let kv_h_off = kv_h * head_dim;
+            let q_slice = &q_rope[h * head_dim..(h + 1) * head_dim];
+            let mut scores = vec![0.0f32; seq_len];
+            let mut max_s = -f32::INFINITY;
+            for t in 0..seq_len {
+                let k_head = &self.k_cache[t][kv_h_off..kv_h_off + head_dim];
+                let s = unsafe { dot_product(q_slice, k_head) } * scale;
+                scores[t] = s;
+                if s > max_s {
+                    max_s = s;
                 }
-                let mut sum_e = 0.0f32;
-                for t in 0..seq_len {
-                    scores[t] = (scores[t] - max_s).exp();
-                    sum_e += scores[t];
+            }
+            let mut sum_e = 0.0f32;
+            for t in 0..seq_len {
+                scores[t] = (scores[t] - max_s).exp();
+                sum_e += scores[t];
+            }
+            let inv_s = 1.0 / (sum_e + 1e-12);
+            let weights: Vec<f32> = scores.iter().map(|s| s * inv_s).collect();
+            let mut head_out = vec![0.0f32; head_dim];
+            for t in 0..seq_len {
+                let w = weights[t];
+                let v_head = &self.v_cache[t][kv_h_off..kv_h_off + head_dim];
+                for i in 0..head_dim {
+                    head_out[i] += w * v_head[i];
                 }
-                let inv_s = 1.0 / (sum_e + 1e-12);
-                let weights: Vec<f32> = scores.iter().map(|s| s * inv_s).collect();
-                let mut head_out = vec![0.0f32; head_dim];
-                for t in 0..seq_len {
-                    let w = weights[t];
-                    let v_head = &self.v_cache[t][kv_h_off..kv_h_off + head_dim];
-                    for i in 0..head_dim {
-                        head_out[i] += w * v_head[i];
-                    }
-                }
-                (head_out, weights)
-            })
-            .collect();
+            }
+            (head_out, weights)
+        };
+        let heads_out: Vec<(Vec<f32>, Vec<f32>)> = if n_head * seq_len < 4096 {
+            (0..n_head).map(compute_head_cached).collect()
+        } else {
+            (0..n_head).into_par_iter().map(compute_head_cached).collect()
+        };
 
         let mut attn_out = vec![0.0f32; n_head * head_dim];
         let mut all_weights = vec![0.0f32; n_head * seq_len];
@@ -513,69 +517,71 @@ impl MlaAttention {
         self.k_rope_cache.push(k_rope);
         let seq_len = self.kv_latent_cache.len();
 
-        // 3. Cómputo de atención paralela por cabeza
-        let heads_out: Vec<Vec<f32>> = (0..n_head)
-            .into_par_iter()
-            .map(|h| {
-                let q_nope_slice = &q_nope_buf[h * nope_dim..(h + 1) * nope_dim];
-                let q_rope_slice = &q_rope_rot[h * rope_dim..(h + 1) * rope_dim];
+        // 3. Cómputo de atención por cabeza
+        let compute_mla_head = |h: usize| -> Vec<f32> {
+            let q_nope_slice = &q_nope_buf[h * nope_dim..(h + 1) * nope_dim];
+            let q_rope_slice = &q_rope_rot[h * rope_dim..(h + 1) * rope_dim];
 
-                let mut scores = vec![0.0f32; seq_len];
-                let mut max_s = -f32::INFINITY;
+            let mut scores = vec![0.0f32; seq_len];
+            let mut max_s = -f32::INFINITY;
 
-                for t in 0..seq_len {
-                    let s_rope = unsafe { dot_product(q_rope_slice, &self.k_rope_cache[t]) };
+            for t in 0..seq_len {
+                let s_rope = unsafe { dot_product(q_rope_slice, &self.k_rope_cache[t]) };
 
-                    let s_nope = if let Some(ref w_uk) = self.w_uk {
-                        let mut k_nope_head = vec![0.0f32; nope_dim];
-                        let c_kv = &self.kv_latent_cache[t];
-                        for d in 0..nope_dim {
-                            let mut dot = 0.0f32;
-                            for r in 0..self.kv_lora_rank {
-                                let w_idx = r * (n_head * nope_dim) + (h * nope_dim + d);
-                                dot += c_kv[r] * w_uk[w_idx];
-                            }
-                            k_nope_head[d] = dot;
+                let s_nope = if let Some(ref w_uk) = self.w_uk {
+                    let mut k_nope_head = vec![0.0f32; nope_dim];
+                    let c_kv = &self.kv_latent_cache[t];
+                    for d in 0..nope_dim {
+                        let mut dot = 0.0f32;
+                        for r in 0..self.kv_lora_rank {
+                            let w_idx = r * (n_head * nope_dim) + (h * nope_dim + d);
+                            dot += c_kv[r] * w_uk[w_idx];
                         }
-                        unsafe { dot_product(q_nope_slice, &k_nope_head) }
-                    } else {
-                        0.0f32
-                    };
+                        k_nope_head[d] = dot;
+                    }
+                    unsafe { dot_product(q_nope_slice, &k_nope_head) }
+                } else {
+                    0.0f32
+                };
 
-                    let s = (s_nope + s_rope) * scale;
-                    scores[t] = s;
-                    if s > max_s {
-                        max_s = s;
+                let s = (s_nope + s_rope) * scale;
+                scores[t] = s;
+                if s > max_s {
+                    max_s = s;
+                }
+            }
+
+            // Softmax
+            let mut sum_e = 0.0f32;
+            for t in 0..seq_len {
+                scores[t] = (scores[t] - max_s).exp();
+                sum_e += scores[t];
+            }
+            let inv_s = 1.0 / (sum_e + 1e-12);
+
+            // Agregación de valores V
+            let mut head_out = vec![0.0f32; v_dim];
+            for t in 0..seq_len {
+                let w = scores[t] * inv_s;
+                if let Some(ref w_uv) = self.w_uv {
+                    let c_kv = &self.kv_latent_cache[t];
+                    for d in 0..v_dim {
+                        let mut v_val = 0.0f32;
+                        for r in 0..self.kv_lora_rank {
+                            let w_idx = r * (n_head * v_dim) + (h * v_dim + d);
+                            v_val += c_kv[r] * w_uv[w_idx];
+                        }
+                        head_out[d] += w * v_val;
                     }
                 }
-
-                // Softmax
-                let mut sum_e = 0.0f32;
-                for t in 0..seq_len {
-                    scores[t] = (scores[t] - max_s).exp();
-                    sum_e += scores[t];
-                }
-                let inv_s = 1.0 / (sum_e + 1e-12);
-
-                // Agregación de valores V
-                let mut head_out = vec![0.0f32; v_dim];
-                for t in 0..seq_len {
-                    let w = scores[t] * inv_s;
-                    if let Some(ref w_uv) = self.w_uv {
-                        let c_kv = &self.kv_latent_cache[t];
-                        for d in 0..v_dim {
-                            let mut v_val = 0.0f32;
-                            for r in 0..self.kv_lora_rank {
-                                let w_idx = r * (n_head * v_dim) + (h * v_dim + d);
-                                v_val += c_kv[r] * w_uv[w_idx];
-                            }
-                            head_out[d] += w * v_val;
-                        }
-                    }
-                }
-                head_out
-            })
-            .collect();
+            }
+            head_out
+        };
+        let heads_out: Vec<Vec<f32>> = if n_head * seq_len < 4096 {
+            (0..n_head).map(compute_mla_head).collect()
+        } else {
+            (0..n_head).into_par_iter().map(compute_mla_head).collect()
+        };
 
         // 4. Concatenar salida de todas las cabezas
         let mut attn_out = vec![0.0f32; n_head * v_dim];
