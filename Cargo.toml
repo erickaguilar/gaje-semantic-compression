@@ -6,7 +6,6 @@ authors = ["Erick Aguilar"]
 description = "Motor de compresión semántica genómica de alto rendimiento para LLMs en dispositivos móviles."
 license = "AGPL-3.0-only"
 repository = "https://github.com/erickaguilar/gaje-semantic-compression"
-homepage = "https://github.com/erickaguilar/gaje-semantic-compression"
 
 [lib]
 name = "_impl"

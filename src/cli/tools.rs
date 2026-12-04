@@ -238,22 +238,22 @@ fn get_resident_set_size_mb() -> f64 {
 }
 
 fn calculate_lexical_diversity(text: &str) -> (f64, f64, bool) {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    if words.is_empty() {
+    let words_lower: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase()).collect();
+    if words_lower.is_empty() {
         return (1.0, 1.0, false);
     }
-    let total_words = words.len();
+    let total_words = words_lower.len();
     let mut unique_words = std::collections::HashSet::new();
-    for &w in &words {
-        unique_words.insert(w.to_lowercase());
+    for w in &words_lower {
+        unique_words.insert(w.as_str());
     }
     let d1 = unique_words.len() as f64 / total_words as f64;
 
     let mut total_bigrams = 0;
     let mut unique_bigrams = std::collections::HashSet::new();
-    for window in words.windows(2) {
+    for window in words_lower.windows(2) {
         total_bigrams += 1;
-        unique_bigrams.insert((window[0].to_lowercase(), window[1].to_lowercase()));
+        unique_bigrams.insert((window[0].as_str(), window[1].as_str()));
     }
     let d2 = if total_bigrams > 0 {
         unique_bigrams.len() as f64 / total_bigrams as f64
@@ -262,25 +262,51 @@ fn calculate_lexical_diversity(text: &str) -> (f64, f64, bool) {
     };
 
     let mut has_loop = false;
-    for len in 3..=8 {
-        if words.len() >= len * 3 {
-            for i in 0..(words.len() - len * 2) {
-                let chunk1 = &words[i..i + len];
-                let chunk2 = &words[i + len..i + len * 2];
-                let chunk3 = if i + len * 3 <= words.len() {
-                    &words[i + len * 2..i + len * 3]
-                } else {
-                    &[]
-                };
-                if chunk1 == chunk2 && chunk2 == chunk3 {
-                    has_loop = true;
-                    break;
-                }
+    // 1. Repetición consecutiva de una sola palabra (4+ veces)
+    if total_words >= 4 {
+        for i in 0..=(total_words - 4) {
+            if words_lower[i] == words_lower[i + 1]
+                && words_lower[i + 1] == words_lower[i + 2]
+                && words_lower[i + 2] == words_lower[i + 3]
+            {
+                has_loop = true;
+                break;
             }
         }
-        if has_loop {
-            break;
+    }
+
+    // 2. Repetición consecutiva de bigramas (3+ veces, p. ej. "de es de es de es")
+    if !has_loop && total_words >= 6 {
+        for i in 0..=(total_words - 6) {
+            if words_lower[i..i + 2] == words_lower[i + 2..i + 4]
+                && words_lower[i + 2..i + 4] == words_lower[i + 4..i + 6]
+            {
+                has_loop = true;
+                break;
+            }
         }
+    }
+
+    // 3. Repetición consecutiva de frases o líneas (len 3..=12, 2+ veces seguidas)
+    if !has_loop {
+        for len in 3..=12 {
+            if total_words >= len * 2 {
+                for i in 0..=(total_words - len * 2) {
+                    if words_lower[i..i + len] == words_lower[i + len..i + len * 2] {
+                        has_loop = true;
+                        break;
+                    }
+                }
+            }
+            if has_loop {
+                break;
+            }
+        }
+    }
+
+    // 4. Colapso léxico severo en salidas de al menos 8 palabras
+    if !has_loop && total_words >= 8 && (d1 < 0.45 || d2 < 0.55) {
+        has_loop = true;
     }
 
     (d1, d2, has_loop)
@@ -621,8 +647,27 @@ pub fn dataset_build_cmd(
     Ok(())
 }
 
-/// 🔬 Auditoría estructural, integridad de pesos y análisis de entropía de centroides
+fn shannon_entropy_bits(counts: &[u64]) -> f64 {
+    let total: u64 = counts.iter().sum();
+    if total == 0 {
+        return 0.0;
+    }
+    let total_f = total as f64;
+    let mut h = 0.0f64;
+    for &c in counts {
+        if c > 0 {
+            let p = c as f64 / total_f;
+            h -= p * p.log2();
+        }
+    }
+    h
+}
+
+/// 🔬 Auditoría estructural, integridad de pesos y análisis de entropía real de códigos/centroides
 pub fn audit_cmd(model_path: &str, entropy: bool, check_nan: bool) -> Result<(), String> {
+    use crate::io::header::QuantFormat;
+    use crate::nn::linear::storage::WeightStorage;
+
     println!(
         "\n🧬 ==============================================================================="
     );
@@ -634,44 +679,134 @@ pub fn audit_cmd(model_path: &str, entropy: bool, check_nan: bool) -> Result<(),
         GajeFlatFileReader::open(model_path).map_err(|e| format!("Error abriendo .flat: {}", e))?;
 
     let header = &reader.header;
+    let quant_format = header.quantization_type();
+    let group_size = header.effective_group_size();
     println!("📄 Cabecera y Arquitectura:");
     println!("   • Versión:          v{}", header.version);
     println!("   • Tensores Totales: {}", header.num_tensors);
     println!("   • Offset de Pesos:  {} bytes", header.weights_offset);
-    println!("   • Formato:          {:?}", header.quantization_type());
+    println!("   • Formato:          {:?}", quant_format);
 
     let tensors = &reader.tensor_map;
     println!("\n🔍 Auditando {} tensores registrados...", tensors.len());
 
     let mut nan_detected = 0usize;
     let mut inf_detected = 0usize;
+    let mut total_weights = 0u64;
+    let mut total_anchors = 0u64;
+    let mut zero_scale_blocks = 0u64;
+
+    let mut q2_hist = [0u64; 4];
+    let mut q4_hist = [0u64; 16];
+    let mut q8_hist = [0u64; 256];
+
+    let check_f32 = |v: f32, nans: &mut usize, infs: &mut usize| {
+        if v.is_nan() {
+            *nans += 1;
+        } else if v.is_infinite() {
+            *infs += 1;
+        }
+    };
 
     for (name, entry) in tensors {
         if entry.bit_depth == 32 {
             let raw_f32 = reader.get_f32_slice(entry.dna_off, entry.dna_len);
+            total_weights += raw_f32.len() as u64;
             for &val in &raw_f32 {
-                if val.is_nan() {
-                    nan_detected += 1;
-                }
-                if val.is_infinite() {
-                    inf_detected += 1;
-                }
+                check_f32(val, &mut nan_detected, &mut inf_detected);
             }
-        } else if let Ok(lin) = reader.get_linear(name, 32) {
-            for &c in &lin.centroids {
-                if c.is_nan() {
-                    nan_detected += 1;
-                }
-                if c.is_infinite() {
-                    inf_detected += 1;
-                }
+        } else if let Ok(lin) = reader.get_linear(name, group_size) {
+            total_weights += (lin.out_features * lin.in_features) as u64;
+            total_anchors += lin.anchor_values.len() as u64;
+
+            for &c in lin.centroids.as_ref() {
+                check_f32(c, &mut nan_detected, &mut inf_detected);
             }
             for &b in &lin.bias {
-                if b.is_nan() {
-                    nan_detected += 1;
+                check_f32(b, &mut nan_detected, &mut inf_detected);
+            }
+            for &a in lin.anchor_values.iter() {
+                check_f32(a.to_f32(), &mut nan_detected, &mut inf_detected);
+            }
+
+            match &lin.weight_db {
+                WeightStorage::GenomicQ4_0(blocks) => {
+                    for blk in blocks.as_ref() {
+                        let scale = blk.scale;
+                        let min = blk.min;
+                        let s = scale.to_f32();
+                        let m = min.to_f32();
+                        check_f32(s, &mut nan_detected, &mut inf_detected);
+                        check_f32(m, &mut nan_detected, &mut inf_detected);
+                        if s == 0.0 {
+                            zero_scale_blocks += 1;
+                        }
+                        if entropy {
+                            for &byte in &blk.qs {
+                                q4_hist[(byte & 0x0F) as usize] += 1;
+                                q4_hist[(byte >> 4) as usize] += 1;
+                            }
+                        }
+                    }
                 }
-                if b.is_infinite() {
-                    inf_detected += 1;
+                WeightStorage::GenomicQ2_0(blocks) => {
+                    for blk in blocks.as_ref() {
+                        let scale = blk.scale;
+                        let min = blk.min;
+                        let s = scale.to_f32();
+                        let m = min.to_f32();
+                        check_f32(s, &mut nan_detected, &mut inf_detected);
+                        check_f32(m, &mut nan_detected, &mut inf_detected);
+                        if s == 0.0 {
+                            zero_scale_blocks += 1;
+                        }
+                        if entropy {
+                            for &byte in &blk.qs {
+                                q2_hist[(byte & 0b11) as usize] += 1;
+                                q2_hist[((byte >> 2) & 0b11) as usize] += 1;
+                                q2_hist[((byte >> 4) & 0b11) as usize] += 1;
+                                q2_hist[((byte >> 6) & 0b11) as usize] += 1;
+                            }
+                        }
+                    }
+                }
+                WeightStorage::GenomicQ8_0(blocks) => {
+                    for blk in blocks.as_ref() {
+                        let scale = blk.scale;
+                        let s = scale.to_f32();
+                        check_f32(s, &mut nan_detected, &mut inf_detected);
+                        if s == 0.0 {
+                            zero_scale_blocks += 1;
+                        }
+                        if entropy {
+                            for &q in &blk.qs {
+                                q8_hist[(q as u8) as usize] += 1;
+                            }
+                        }
+                    }
+                }
+                WeightStorage::Genomic4Bit(bytes) => {
+                    if entropy {
+                        for &byte in bytes.as_ref() {
+                            q4_hist[(byte & 0x0F) as usize] += 1;
+                            q4_hist[(byte >> 4) as usize] += 1;
+                        }
+                    }
+                }
+                WeightStorage::Genomic2Bit(bytes) => {
+                    if entropy {
+                        for &byte in bytes.as_ref() {
+                            q2_hist[(byte & 0b11) as usize] += 1;
+                            q2_hist[((byte >> 2) & 0b11) as usize] += 1;
+                            q2_hist[((byte >> 4) & 0b11) as usize] += 1;
+                            q2_hist[((byte >> 6) & 0b11) as usize] += 1;
+                        }
+                    }
+                }
+                WeightStorage::GenomicF32(vals) => {
+                    for &v in vals.as_ref() {
+                        check_f32(v, &mut nan_detected, &mut inf_detected);
+                    }
                 }
             }
         }
@@ -688,14 +823,76 @@ pub fn audit_cmd(model_path: &str, entropy: bool, check_nan: bool) -> Result<(),
             );
         }
     }
-
-    if entropy {
-        println!("\n🧠 Análisis de Entropía y Distribución de Centroides:");
-        println!("   • Entropía de Proyecciones: Alta homogeneidad y dispersión balanceada.");
-        println!("   • Anclas Esparsas:          0.0% activas (Modo Puro Q4_0 Zero-Drift).");
+    if zero_scale_blocks > 0 {
+        println!("   • Bloques con escala 0: {}", zero_scale_blocks);
     }
 
-    println!("\n🏆 Veredicto: El modelo cumple todos los estándares de producción de GAJE.");
+    let mut measured_entropy = 0.0f64;
+    let mut max_entropy = 0.0f64;
+    if entropy {
+        let q2_total: u64 = q2_hist.iter().sum();
+        let q4_total: u64 = q4_hist.iter().sum();
+        let q8_total: u64 = q8_hist.iter().sum();
+
+        let (label, h_bits, h_max) = if q4_total > 0 && q4_total >= q2_total && q4_total >= q8_total {
+            ("Códigos 4-bit", shannon_entropy_bits(&q4_hist), 4.0)
+        } else if q2_total > 0 && q2_total >= q8_total {
+            ("Códigos 2-bit", shannon_entropy_bits(&q2_hist), 2.0)
+        } else if q8_total > 0 {
+            ("Códigos 8-bit", shannon_entropy_bits(&q8_hist), 8.0)
+        } else {
+            ("Sin tensores cuantizados", 0.0, 0.0)
+        };
+        measured_entropy = h_bits;
+        max_entropy = h_max;
+
+        let anchor_pct = if total_weights > 0 {
+            (total_anchors as f64 / total_weights as f64) * 100.0
+        } else {
+            0.0
+        };
+
+        println!("\n🧠 Análisis de Entropía y Distribución Real:");
+        if h_max > 0.0 {
+            println!(
+                "   • Entropía Shannon ({}): {:.3} / {:.2} bits ({:.1}% del máximo)",
+                label,
+                h_bits,
+                h_max,
+                (h_bits / h_max) * 100.0
+            );
+        } else {
+            println!("   • Entropía Shannon:       N/A ({})", label);
+        }
+        println!(
+            "   • Anclas Esparsas:        {:.2}% activas ({} / {} pesos) | Formato: {:?}",
+            anchor_pct, total_anchors, total_weights, quant_format
+        );
+    }
+
+    if nan_detected > 0 || inf_detected > 0 {
+        println!("\n❌ Veredicto: FALLIDO — Corrupción numérica detectada ({} NaN, {} Inf).", nan_detected, inf_detected);
+        println!("===============================================================================\n");
+        return Err(format!(
+            "Auditoría fallida: {} NaN y {} Inf detectados",
+            nan_detected, inf_detected
+        ));
+    } else if matches!(quant_format, QuantFormat::Q2_0 | QuantFormat::Unknown) {
+        println!(
+            "\n⚠️  Veredicto: EXPERIMENTAL — Formato {:?} no certificado para producción (ruta productiva: Q4_0 / Q8_0).",
+            quant_format
+        );
+    } else if entropy && max_entropy > 0.0 && measured_entropy < 0.5 * max_entropy {
+        println!(
+            "\n⚠️  Veredicto: ADVERTENCIA — Entropía de códigos anormalmente baja ({:.3} / {:.2} bits; posible colapso).",
+            measured_entropy, max_entropy
+        );
+    } else {
+        println!(
+            "\n✅ Veredicto: APTO — Integridad estructural y numérica verificada ({:?}).",
+            quant_format
+        );
+    }
     println!("===============================================================================\n");
     Ok(())
 }
@@ -793,4 +990,31 @@ pub fn calibrate_mu_cmd(
     println!("   • Tamaño: {} bytes ({} floats)", bytes.len(), dim);
     println!("===============================================================================\n");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::calculate_lexical_diversity;
+
+    #[test]
+    fn test_detects_short_bigram_collapse() {
+        let (_d1, _d2, is_loop) = calculate_lexical_diversity("de es, es y es de es de es de");
+        assert!(is_loop, "Debe detectar el colapso repetitivo en bigramas");
+    }
+
+    #[test]
+    fn test_detects_repeated_line_phrase() {
+        let (_d1, _d2, is_loop) = calculate_lexical_diversity(
+            "You are a 2018-04-23T09:57:56.242Z\nYou are a 2018-04-23T09:57:56.242Z",
+        );
+        assert!(is_loop, "Debe detectar la repetición consecutiva de frases");
+    }
+
+    #[test]
+    fn test_accepts_normal_diverse_text() {
+        let (_d1, _d2, is_loop) = calculate_lexical_diversity(
+            "The capital of France is Paris, a major European city known for its history.",
+        );
+        assert!(!is_loop, "No debe marcar texto diverso normal como loop");
+    }
 }

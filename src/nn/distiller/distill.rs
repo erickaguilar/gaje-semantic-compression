@@ -217,6 +217,7 @@ impl GenomicDistiller {
 impl GenomicDistiller {
     /// Intenta un paso de destilación acelerado en GPU vía GpuOnlineDistiller.
     /// Si la GPU no está disponible, cae de forma transparente a `distill_step` CPU.
+    #[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
     pub fn distill_step_online_gpu(
         &self,
         student: &mut GenomicLLM,

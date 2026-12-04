@@ -13,7 +13,7 @@ use std::time::Instant;
 #[command(
     name = "gaje-cli",
     author = "Erick Aguilar",
-    version = "1.7.0-alpha",
+    version = env!("CARGO_PKG_VERSION"),
     about = "🧬 GAJE HELIX — Motor de Compresión Semántica Genómica y Ejecución Nativa",
     long_about = "Framework soberano de inferencia ultrarrápida, memoria genética mmap zero-copy y compresión neuronal híbrida."
 )]

@@ -92,7 +92,10 @@ fn test_factual_retrieval_with_clear_entropy_gap() {
 #[test]
 fn test_kwta_lateral_inhibition_prunes_subdominant_memories() {
     let dim = 8;
-    let orch = IslandOrchestrator::new(dim);
+    let mut orch = IslandOrchestrator::new(dim);
+    // Desactivamos la compuerta de brecha de entropía (0.12) para aislar
+    // específicamente la poda lateral K-WTA entre 0.96 y 0.90 (delta = 0.06).
+    orch.entropy_gap_threshold = 0.0;
 
     // Simulamos 3 matches recuperados
     let matches = vec![

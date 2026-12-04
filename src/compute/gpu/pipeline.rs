@@ -680,6 +680,7 @@ lazy_static::lazy_static! {
 }
 
 /// Helper para ejecutar SwiGLU en GPU si está disponible
+#[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
 pub fn gpu_swiglu(gate: &[f32], up: &[f32], h_scale: f32) -> Option<Vec<f32>> {
     #[cfg(feature = "gpu")]
     {
@@ -694,6 +695,7 @@ pub fn gpu_swiglu(gate: &[f32], up: &[f32], h_scale: f32) -> Option<Vec<f32>> {
 }
 
 /// Helper para ejecutar GEMV FP32 en GPU si está disponible
+#[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
 pub fn gpu_gemv_f32(weights: &[f32], x: &[f32], rows: usize, cols: usize) -> Option<Vec<f32>> {
     #[cfg(feature = "gpu")]
     {
@@ -708,6 +710,7 @@ pub fn gpu_gemv_f32(weights: &[f32], x: &[f32], rows: usize, cols: usize) -> Opt
 }
 
 /// Helper para ejecutar RMSNorm en GPU si está disponible
+#[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
 pub fn gpu_rms_norm(x: &[f32], weight: &[f32], eps: f32) -> Option<Vec<f32>> {
     #[cfg(feature = "gpu")]
     {
@@ -722,6 +725,7 @@ pub fn gpu_rms_norm(x: &[f32], weight: &[f32], eps: f32) -> Option<Vec<f32>> {
 }
 
 /// Invalida la caché VRAM de pesos si se modificaron (e.g. tras refinamiento STE o SGD)
+#[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
 pub fn invalidate_gpu_weights_cache(ptr: *const f32) {
     #[cfg(feature = "gpu")]
     {
@@ -764,6 +768,7 @@ pub fn invalidate_gpu_weights_cache(ptr: *const f32) {
 //   - temperature: temperatura para softmax smoothing
 //   - alpha: peso de la pérdida KL (0.0 = solo CE, 1.0 = solo KL)
 //
+#[cfg(feature = "gpu")]
 pub struct GpuOnlineDistiller {
     pub pipelines: Arc<GpuComputePipelines>,
     pub batch_size: usize,
@@ -771,6 +776,7 @@ pub struct GpuOnlineDistiller {
     pub alpha: f32,
 }
 
+#[cfg(feature = "gpu")]
 impl GpuOnlineDistiller {
     pub fn new(
         pipelines: Arc<GpuComputePipelines>,
@@ -1036,6 +1042,7 @@ impl GpuOnlineDistiller {
     }
 }
 
+#[cfg(feature = "gpu")]
 pub fn create_online_distiller(
     batch_size: usize,
     temperature: f32,

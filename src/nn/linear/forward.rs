@@ -132,10 +132,10 @@ impl GenomicLinear {
         if inputs.is_empty() {
             return Ok(Vec::new());
         }
-        let batch = inputs.len();
         // Intentar GPU si es Q2_0 y hay pipeline
         #[cfg(feature = "gpu")]
         {
+            let batch = inputs.len();
             if let WeightDatabase::GenomicQ2_0(_db) = &self.weight_db {
                 if batch >= 4 {
                     // umbral para amortizar transferencia VRAM
