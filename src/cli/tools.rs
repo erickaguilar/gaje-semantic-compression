@@ -38,7 +38,12 @@ pub fn export_flat_cmd(
         let mut config = loader
             .infer_config()
             .map_err(|e| format!("Error infiriendo config GGUF: {}", e))?;
-        let bit_depth = if quant_format == 3 { 2 } else { 4 };
+        let bit_depth = match quant_format {
+            2 => 8, // Q8_0
+            3 => 2, // Q2_0
+            4 => 1, // I2_S (BitNet b1.58 ternario)
+            _ => 4, // Q4_0
+        };
         let lm_head_bit_depth = lm_head_quant.map(|q| match q {
             2 => 8,
             3 => 2,
@@ -233,7 +238,7 @@ pub fn export_flat_cmd(
 
 /// ⏱️ Ejecuta evaluación de velocidad (TPS/TTFT) y perplejidad opcional sobre un corpus
 fn get_resident_set_size_mb() -> f64 {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
             let parts: Vec<&str> = statm.split_whitespace().collect();

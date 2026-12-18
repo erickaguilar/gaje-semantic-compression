@@ -4,6 +4,7 @@ pub mod diagnostics;
 #[cfg(feature = "native")]
 pub mod doctor;
 pub mod epoch_manager;
+#[cfg(feature = "experimental")]
 pub mod event_queue;
 #[cfg(feature = "experimental")]
 pub mod gaussian_beam;
@@ -17,6 +18,7 @@ pub mod lagrangian;
 pub mod math;
 pub mod mcts;
 pub mod metrics;
+#[cfg(feature = "experimental")]
 pub mod phase;
 pub mod power;
 #[cfg(feature = "experimental")]
@@ -33,5 +35,6 @@ pub mod scheduler;
 pub mod search;
 #[cfg(feature = "experimental")]
 pub mod symplectic;
+#[cfg(feature = "experimental")]
 pub mod timing_wheel;
 

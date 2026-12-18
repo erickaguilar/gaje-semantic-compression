@@ -5,6 +5,9 @@ use std::time::Instant;
 #[derive(Debug, Clone)]
 pub struct DoctorReport {
     pub cpu_cores: usize,
+    pub rayon_threads: usize,
+    pub recommended_threads: usize,
+    pub cpu_topology: String,
     pub simd_avx2: bool,
     pub simd_avx512f: bool,
     pub simd_fma: bool,
@@ -20,6 +23,18 @@ pub fn run_doctor() -> DoctorReport {
     let cpu_cores = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
+    let rayon_threads = rayon::current_num_threads();
+    let pm = crate::compute::power::PowerManager::detect();
+    let cpu_topology = pm.topology_label();
+    let recommended_threads = pm
+        .resolve_thread_config(
+            None,
+            None,
+            cpu_cores,
+            cfg!(target_os = "android"),
+            cfg!(target_arch = "aarch64"),
+        )
+        .num_threads;
 
     #[cfg(target_arch = "x86_64")]
     let (simd_avx2, simd_avx512f, simd_fma, simd_sse41, simd_neon) = (
@@ -78,6 +93,9 @@ pub fn run_doctor() -> DoctorReport {
 
     DoctorReport {
         cpu_cores,
+        rayon_threads,
+        recommended_threads,
+        cpu_topology,
         simd_avx2,
         simd_avx512f,
         simd_fma,
@@ -97,8 +115,13 @@ pub fn print_doctor_report(report: &DoctorReport) {
 
     println!("💻 Sistema Operativo: {}", report.os_info);
     println!(
-        "⚙️  Núcleos de CPU Disponibles: {} hilos lógicos\n",
+        "⚙️  Núcleos de CPU Disponibles: {} hilos lógicos",
         report.cpu_cores
+    );
+    println!("🧩 Topología CPU:             {}", report.cpu_topology);
+    println!(
+        "🧵 Hilos de Inferencia:       {} activos (Rayon) / {} recomendados\n",
+        report.rayon_threads, report.recommended_threads
     );
 
     println!("⚡ Conjunto de Instrucciones SIMD:");

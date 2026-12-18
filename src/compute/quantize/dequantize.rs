@@ -309,6 +309,90 @@ pub fn dequantize_q4_k_core(data_u8: &[u8], out_features: usize, in_features: us
     results
 }
 
+pub fn dequantize_bf16_core(data_u8: &[u8], n_elements: usize) -> Vec<f32> {
+    let count = n_elements.min(data_u8.len() / 2);
+    let mut results = vec![0.0f32; n_elements];
+    for i in 0..count {
+        let bits = u16::from_le_bytes([data_u8[2 * i], data_u8[2 * i + 1]]);
+        results[i] = f32::from_bits((bits as u32) << 16);
+    }
+    results
+}
+
+pub fn dequantize_tq2_0_core(data_u8: &[u8], out_features: usize, in_features: usize) -> Vec<f32> {
+    let n_elements = out_features * in_features;
+    let n_blocks = n_elements / 256;
+    let block_size = 66; // 64 bytes qs + 2 bytes f16 scale
+    let mut results = vec![0.0f32; n_elements];
+
+    for b in 0..n_blocks {
+        let offset = b * block_size;
+        if offset + block_size > data_u8.len() {
+            break;
+        }
+        let qs = &data_u8[offset..offset + 64];
+        let d = half::f16::from_le_bytes([data_u8[offset + 64], data_u8[offset + 65]]).to_f32();
+        let base = b * 256;
+        for j in 0..4 {
+            let chunk = &qs[j * 16..(j + 1) * 16];
+            for (s_idx, shift) in [0u8, 2, 4, 6].iter().enumerate() {
+                let dst = base + j * 64 + s_idx * 16;
+                for l in 0..16 {
+                    let q = (chunk[l] >> shift) & 0b11;
+                    let trit = (q as i8) - 1;
+                    results[dst + l] = (trit as f32) * d;
+                }
+            }
+        }
+    }
+    results
+}
+
+pub fn dequantize_i2_s_core(data_u8: &[u8], out_features: usize, in_features: usize) -> Vec<f32> {
+    let n_elements = out_features * in_features;
+    let packed_len = n_elements / 4;
+    let scale = if data_u8.len() >= packed_len + 4 {
+        f32::from_le_bytes([
+            data_u8[packed_len],
+            data_u8[packed_len + 1],
+            data_u8[packed_len + 2],
+            data_u8[packed_len + 3],
+        ])
+    } else {
+        1.0
+    };
+
+    let mut results = vec![0.0f32; n_elements];
+    let n_groups = n_elements / 128;
+    for g in 0..n_groups {
+        let base_b = g * 32;
+        let base_w = g * 128;
+        if base_b + 32 > data_u8.len() {
+            break;
+        }
+        for k in 0..32 {
+            let b = data_u8[base_b + k];
+            results[base_w + k] = ((((b >> 6) & 3) as i8) - 1) as f32 * scale;
+            results[base_w + k + 32] = ((((b >> 4) & 3) as i8) - 1) as f32 * scale;
+            results[base_w + k + 64] = ((((b >> 2) & 3) as i8) - 1) as f32 * scale;
+            results[base_w + k + 96] = (((b & 3) as i8) - 1) as f32 * scale;
+        }
+    }
+
+    let rem_start = n_groups * 128;
+    for idx in rem_start..n_elements {
+        let byte_idx = idx / 4;
+        if byte_idx >= data_u8.len() {
+            break;
+        }
+        let shift = (3 - (idx % 4)) * 2;
+        let q = (data_u8[byte_idx] >> shift) & 3;
+        results[idx] = ((q as i8) - 1) as f32 * scale;
+    }
+
+    results
+}
+
 pub fn generate_default_centroids(n_blocks: usize) -> Vec<f32> {
     let mut centroids = Vec::with_capacity(n_blocks * 4);
     for _ in 0..n_blocks {
@@ -366,5 +450,40 @@ mod tests {
         let out_q4_k = dequantize_q4_k_core(&q4_k, 1, 256);
         assert!((out_q4_k[0] - 5.5).abs() < 1e-4); // 2 * 3 - 0.5
         assert!((out_q4_k[32] - 11.0).abs() < 1e-4); // 3 * 4 - 1.0
+    }
+
+    #[test]
+    fn test_dequantize_bf16_tq2_0_and_i2_s() {
+        // BF16: 1.5f32 -> 0x3FC0, -2.0f32 -> 0xC000
+        let mut bf16_bytes = Vec::new();
+        bf16_bytes.extend_from_slice(&0x3FC0u16.to_le_bytes());
+        bf16_bytes.extend_from_slice(&0xC000u16.to_le_bytes());
+        let out_bf16 = dequantize_bf16_core(&bf16_bytes, 2);
+        assert!((out_bf16[0] - 1.5).abs() < 1e-6);
+        assert!((out_bf16[1] - (-2.0)).abs() < 1e-6);
+
+        // TQ2_0: 256 trits, d = 0.75. All bytes initialized to 0x55 (trit 0) except qs[0]:
+        // shift 0 -> q=2 (+1 -> +0.75), shift 2 -> q=0 (-1 -> -0.75), shift 4 -> q=1 (0), shift 6 -> q=2 (+1 -> +0.75)
+        let mut tq2_0 = vec![0x55u8; 66];
+        tq2_0[0] = (2 << 6) | (1 << 4) | (0 << 2) | 2;
+        tq2_0[64..66].copy_from_slice(&half::f16::from_f32(0.75).to_le_bytes());
+        let out_tq2 = dequantize_tq2_0_core(&tq2_0, 1, 256);
+        assert!((out_tq2[0] - 0.75).abs() < 1e-4);
+        assert!((out_tq2[16] - (-0.75)).abs() < 1e-4);
+        assert!((out_tq2[32] - 0.0).abs() < 1e-4);
+        assert!((out_tq2[48] - 0.75).abs() < 1e-4);
+        assert!((out_tq2[1] - 0.0).abs() < 1e-4);
+
+        // I2_S: 128 elements (32 packed bytes + 32-byte tail with f32 scale = 0.75)
+        let mut i2s = vec![0x55u8; 32 + 32];
+        // byte 0 encodes w[0]=+1 (code 2), w[32]=-1 (code 0), w[64]=0 (code 1), w[96]=+1 (code 2)
+        i2s[0] = (2 << 6) | (0 << 4) | (1 << 2) | 2;
+        i2s[32..36].copy_from_slice(&0.75f32.to_le_bytes());
+        let out_i2s = dequantize_i2_s_core(&i2s, 1, 128);
+        assert!((out_i2s[0] - 0.75).abs() < 1e-6);
+        assert!((out_i2s[32] - (-0.75)).abs() < 1e-6);
+        assert!((out_i2s[64] - 0.0).abs() < 1e-6);
+        assert!((out_i2s[96] - 0.75).abs() < 1e-6);
+        assert!((out_i2s[1] - 0.0).abs() < 1e-6);
     }
 }

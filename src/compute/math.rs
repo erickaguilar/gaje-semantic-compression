@@ -14,6 +14,7 @@ pub use crate::compute::bf2::*;
 #[cfg(feature = "experimental")]
 pub use crate::compute::gaussian_beam::*;
 pub use crate::compute::metrics::*;
+#[cfg(feature = "experimental")]
 pub use crate::compute::phase::*;
 #[cfg(feature = "experimental")]
 pub use crate::compute::prime_topology::*;

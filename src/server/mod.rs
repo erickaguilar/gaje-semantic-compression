@@ -118,6 +118,7 @@ pub fn run_server(
     println!("🚀 Escuchando en:         http://{}", addr);
     println!("📁 Directorio de Modelos: {:?}", config.models_dir);
     println!("🎨 Directorio Web UI:     {:?}", config.static_dir);
+    println!("🧵 Hilos de Inferencia:   {} (Rayon)", rayon::current_num_threads());
     if config.chat_only {
         println!("📱 Modo:                  Móvil / Ultra-Ligero (--chat-only activo)");
     }

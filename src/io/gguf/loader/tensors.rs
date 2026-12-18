@@ -40,9 +40,13 @@ impl GGUFLoader {
                 }
                 Ok(res)
             }
+            GGMLType::BF16 => Ok(crate::compute::math::dequantize_bf16_core(
+                data,
+                data.len() / 2,
+            )),
             _ => Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("Tensor {} must be F32 or F16", name),
+                format!("Tensor {} must be F32, F16 or BF16", name),
             )),
         }
     }
@@ -99,6 +103,15 @@ impl GGUFLoader {
             GGMLType::Q6_K => {
                 crate::compute::math::dequantize_q6_k_core(data, out_features, in_features)
             }
+            GGMLType::BF16 => {
+                crate::compute::math::dequantize_bf16_core(data, out_features * in_features)
+            }
+            GGMLType::TQ2_0 => {
+                crate::compute::math::dequantize_tq2_0_core(data, out_features, in_features)
+            }
+            GGMLType::I2_S => {
+                crate::compute::math::dequantize_i2_s_core(data, out_features, in_features)
+            }
             _ => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -139,6 +152,13 @@ impl GGUFLoader {
                 }
             }
             2 => crate::compute::math::genomize_f32_core(&f32_data, block_size, anchor_threshold, None),
+            1 => {
+                let blocks = crate::compute::quantize::quantize_to_i2_s(&f32_data);
+                let ptr = blocks.as_ptr() as *const u8;
+                let len = blocks.len() * std::mem::size_of::<crate::io::header::I2SBlock>();
+                let dna_bytes = unsafe { std::slice::from_raw_parts(ptr, len).to_vec() };
+                (dna_bytes, Vec::new(), Vec::new())
+            }
             unsupported => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,

@@ -8,7 +8,7 @@ use std::time::Duration;
 use tiny_http::{Header, Response, Server, StatusCode};
 
 fn send_mcp_payload_with_url(input: &str, server_url: &str) -> Vec<Value> {
-    let mut child = Command::new("./target/debug/gaje-cli")
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gaje-cli"))
         .arg("mcp")
         .arg("--server-url")
         .arg(server_url)

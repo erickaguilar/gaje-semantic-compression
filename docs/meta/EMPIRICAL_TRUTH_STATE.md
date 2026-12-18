@@ -28,7 +28,7 @@ Se certificó formalmente la equivalencia matemática entre el motor nativo en R
 | **Gating de Brecha de Entropía** | **`Δ_top ≥ 0.12`** | Trampas competitivas ($N_{18}, N_9, N_4$) rechazadas | ✅ **CERTIFICADO** |
 | **Centrado Satélite (Whitening .mu.bin)** | **`τ* Calibrado (0.27 - 0.42)`**| Cono anisotrópico corregido + Fallback Opción C | ✅ **CERTIFICADO** |
 | **Piso de Compresión Fiel (Q4_0)** | **`S_c ≥ 0.924`** | Q2_0/Q3_0 descartados por colapso en Softmax | ✅ **CERTIFICADO** |
-| **Suite Nativa de Tests Rust** | **`88+ Passing`** | `100%` Tests Pasando (0 warnings) | ✅ **CERTIFICADO** |
+| **Suite Nativa de Tests Rust** | **`74 lib + 4 cli = 78 Passing`** | `100%` Tests núcleo pasando (`7 ignored` lentos, 0 warnings en perfiles `native` y `native,gpu`) | ✅ **CERTIFICADO** |
 
 > 📌 **Unificación de Formato y Extensiones (v1.7.3+)**: Todos los modelos binarios planos mmap usan la extensión canónica **`.gaje`** (con soporte retroactivo idéntico para `.flat`, ya que comparten la misma cabecera `FlatHeaderV2` con magic `b"GAJE"`). Las memorias semánticas vectoriales del *Island Model* son archivos separados bajo formato binario **`.gmem`** (magic `b"GMEM"`).
 
@@ -38,6 +38,8 @@ Se certificó formalmente la equivalencia matemática entre el motor nativo en R
 ## 📊 2. Capa de Compresión y Cuantización Multimodelo
 
 Con la infraestructura de punto flotante certificada, se midió la respuesta del modelo ante diferentes profundidades de cuantización:
+
+> **Nota histórica y benchmarks vigentes:** Las velocidades `4.44 / 4.79 / 3.04 tok/s` de esta tabla corresponden a la línea base inicial previa a las optimizaciones SIMD AVX2/FMA y ARM64 NEON/`dotprod`. Para métricas actuales en Ryzen 7 5800H ver [`README.md`](../../README.md), y para mediciones recientes en **Pixel 9 (`aarch64-android`)** y comparativa directa `Q4_0` frente a `llama.cpp`, consultar [`docs/reports/PIXEL9_ARM64_PLAN3_BENCHMARK.md`](../reports/PIXEL9_ARM64_PLAN3_BENCHMARK.md) y [`docs/reports/BENCHMARK_Q4_VS_LLAMACPP.md`](../reports/BENCHMARK_Q4_VS_LLAMACPP.md).
 
 | Configuración | Profundidad de Bits | Formato Binario | Respuesta Factual / Estado | Throughput CPU |
 | :--- | :--- | :---: | :---: | :---: |

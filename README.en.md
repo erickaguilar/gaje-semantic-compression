@@ -20,11 +20,11 @@ Official pre-packaged models are available at the [Official Hugging Face Hub (`e
 | :--- | :---: | :---: | :---: | :--- |
 | **`gaje_nano_1.5b.gaje`** | `.gaje` v2 | **1.23 GB** | WebAssembly (Mobile / Web) | Ultra-fast, minimal RAM footprint, ideal for phones. |
 | **`gaje_prime_3b.gaje`** | `.gaje` v2 | **2.24 GB** | WASM Desktop / Cloud | Balanced, high general reasoning and contextual depth. |
-| **`gaje_ultra_7b.gaje`** | `.gaje` v2 | **4.88 GB** | Server / Cloud Native | Deep reasoning, multi-turn coding and complex analysis. |
+| **`gaje_ultra_7b.gaje`** *(Experimental / >3B)* | `.gaje` v2 | **4.88 GB** | Server / Cloud Native *(Outside 0.1B–3B edge cert)* | Deep reasoning; exceeds the certified `0.1B–3B` edge envelope. |
 
 ---
 
-## 🔬 Empirical Status & Scientific Diagnosis (v1.7.3-alpha)
+## 🔬 Empirical Status & Scientific Diagnosis (v1.7.4-alpha)
 
 Following the principle of **Empirical Truth** ([`docs/meta/EMPIRICAL_TRUTH_STATE.md`](docs/meta/EMPIRICAL_TRUTH_STATE.md)), the system presents the following certified functional state:
 
@@ -48,7 +48,22 @@ We executed an A/B parity trial comparing the original FP32 model (`Qwen/Qwen2-0
 | **SmolLM2 135M Instruct** | **`.gaje` (Zero-Copy)** | English: *"Berlin."* / *"100°C"* | **`28.28 - 32.10 tok/s`** | **`< 0.75 ms` (mmap)** | **`~472 MB` (Q4_0 body + FP32 embeddings)** |
 
 > [!IMPORTANT]
-> **Hybrid .gaje v2 Layout**: To preserve semantic representation fidelity and avoid vocabulary collapse in high-density languages (like Chinese/Arabic), the `.gaje` format (with `.flat` retained as a backward-compatible alias) stores critical semantic layers (`token_embd` and `lm_head`) in **FP32** (4 bytes/weight), while the transformer body (attention and FFN projections) is quantized to **Q4_0** (4-bits) or **Q2_0** (2-bits).
+> **Hybrid `.gaje` v2 Layout**: To preserve multilingual representation fidelity with a compact footprint, the `.gaje` format (with `.flat` retained as a backward-compatible alias) quantizes the transformer body to **`Q4_0`** and stores critical embedding/head layers in **`Q8_0` tied** (`smollm2_135m_from_q4.gaje`: **93.26 MiB**) or **`FP32`** in legacy hybrid exports.
+
+---
+
+### ⚡ 3. Reproducible Q4_0 Benchmark vs. `llama.cpp` (Pixel 9 `aarch64-android`)
+
+Head-to-head comparison on the exact same quantized model (`SmolLM2-135M-Instruct`, `Q4_0`, `48` tokens, 3-run median on **Google Pixel 9**, `Cpus_allowed_list: 0-7`):
+
+| Engine | Threads | Engine Decode (`tok/s`) | Mmap Load (`ms`) | Wall E2E (`s`) | Peak RSS (`MiB`) |
+|---|---:|---:|---:|---:|---:|
+| **GAJE Engine** (`smollm2_135m_from_q4.gaje`) | `auto` *(2T + perf affinity)* | **18.4** | **11.90** | 2.78 | **149.8** |
+| **GAJE Engine** (`smollm2_135m_from_q4.gaje`) | `4` | **29.4** | 11.98 | 1.78 | **149.2** |
+| **`llama.cpp`** (`llama-cli -st -ngl 0`) | `1 / 4` | **156.8 / 137.3** | — | 0.91 | 391.8 |
+| **`llama.cpp`** (`llama-bench tg48`) | `1 / 2 / 4` | **189.1 / 197.7 / 209.1** | — | — | 207.1 |
+
+Reproduce with `python3 benchmarks/performance/bench_q4_vs_llamacpp.py --threads 1,2,4 --tokens 48 --runs 3` — full analysis in [`docs/reports/BENCHMARK_Q4_VS_LLAMACPP.md`](docs/reports/BENCHMARK_Q4_VS_LLAMACPP.md) and [`docs/reports/PIXEL9_ARM64_PLAN3_BENCHMARK.md`](docs/reports/PIXEL9_ARM64_PLAN3_BENCHMARK.md).
 
 ---
 
@@ -72,7 +87,11 @@ GAJE Helix runs as a **self-contained standalone native Rust executable** requir
 
 ### 1. Build the Release Binary
 ```bash
+# Default build (native + Vulkan/WGPU)
 cargo build --release --bin gaje-cli
+
+# Minimal CPU-only build (no GPU dependencies)
+cargo build --release --no-default-features --features native --bin gaje-cli
 ```
 
 ### 2. Core `gaje-cli` Commands
@@ -134,21 +153,21 @@ $$\mathcal{L} = T - V$$
 
 ---
 
-## 📂 Repository Organization (`v1.7.2-alpha`)
+## 📂 Repository Organization (`v1.7.4-alpha`)
 
 ```text
 gaje-semantic-compression/
 ├── src/                    # Rust Native Core (SIMD Kernels, LLM Engine, KV-Cache, Mmap Loader)
 │   ├── bin/gaje-cli.rs     # Sovereign single binary CLI
 │   ├── cli/                # Terminal presentation and subcommands (models, tools)
-│   ├── compute/            # Pure numeric compute (sintergic, sampling, SIMD kernels, quantize)
+│   ├── compute/            # Pure numeric compute (SIMD kernels, quantize, power, island)
 │   ├── core/               # Base structures (gtok, tokenizers, session ring buffer, DNI)
 │   ├── io/                 # Zero-copy mmap I/O (adaptive, flat_reader, flat_writer, gguf/, gmem)
-│   ├── nn/                 # Neural layers (WeightStorage, GenomicLLM, Spiking, Distiller)
+│   ├── nn/                 # Neural layers (WeightStorage, GenomicLLM; spiking/distiller behind experimental)
 │   └── server/             # Embedded native HTTP server with SSE streaming (tiny_http)
 ├── python/gaje/            # PyO3 Bridge and Native Python Infrastructure Wrappers
 ├── examples/               # Core demos, Web UI, notebooks and Rust utilities
-│   └── ui/web_ui/          # Web UI Frontend (http://localhost:8080) and server.py server
+│   └── ui/web_ui/          # Chat-only PWA Web UI (embedded in gaje-cli serve or static HTTP)
 ├── tests/                  # Verification Suite (unit, integration, metrics, training, ui_e2e)
 ├── scripts/                # Maintenance scripts and transmuters
 ├── models/production/      # Quantized Production Models (.gaje flat v2)
@@ -183,11 +202,11 @@ cargo build --release --bin gaje-cli
 # Start sovereign native HTTP server (Zero-Python, real-time SSE streaming, embedded UI)
 ./target/release/gaje-cli serve --port 8080
 
-# Interactive terminal Chat REPL
-./target/release/gaje-cli chat --model models/production/gaje_pico_135m.gaje
+# Interactive terminal Chat REPL (auto-tunes threads/affinity on Android/ARM64; override with --threads)
+./target/release/gaje-cli chat --model models/production/smollm2_135m.gaje
 
-# Or optionally run lightweight Python development server:
-python examples/ui/web_ui/server.py
+# Or serve the static WASM PWA directly without backend:
+python3 -m http.server 8000 --directory examples/ui/web_ui
 ```
 Open `http://localhost:8080` in your browser to interact with the streaming chat and real-time HUD telemetry.
 
@@ -220,7 +239,7 @@ To set clear engineering expectations prior to evaluation or deployment:
 This project operates strictly under **Empirical Certified Truth**. The following boundaries are not implementation bugs, but deliberate architectural trade-offs and formally measured mathematical realities:
 
 ### 1. Compression Floor: Q4_0
-Quantization below 4-bits (Q3_0, Q2_0) leads to semantic coherence collapse under autoregressive context. Empirically certified with semantic similarity $S_c < 0.40$ across intermediate and output projections (`tests/test_attention_ablation.rs`, `tests/test_ffn_bitdepth_isolation.rs`). Angular error accumulation in Softmax makes 2-bit quantization mathematically unviable for standard production transformers. **The certified production path is Q4_0 + FP32 embeddings.**
+Quantization below 4-bits (Q3_0, Q2_0) leads to semantic coherence collapse under autoregressive context. Empirically certified with semantic similarity $S_c < 0.40$ across intermediate and output projections (`tests/test_attention_ablation.rs`, `tests/test_ffn_bitdepth_isolation.rs`). Angular error accumulation in Softmax makes 2-bit quantization mathematically unviable for standard production transformers. **The certified production path is `Q4_0` + `Q8_0` tied / `FP32` embeddings.** (Experimental modules, including 2-bit neuromorphic and initial BitNet `I2_S`, are gated behind `--features experimental`).
 
 ### 2. Semantic Retrieval & Paraphrase Limits
 The hippocampal extractor (`embed_text`) performs *Weighted Mean Pooling* over input embeddings ($W_E \in \mathbb{R}^{V \times D}$) without forward passes through transformer layers, achieving $< 0.5\text{ ms}$ latency with $0\text{ MB}$ extra RAM.

@@ -1,0 +1,429 @@
+{
+  "metadata": {
+    "timestamp_utc": "2026-12-10T19:19:56Z",
+    "topology": {
+      "os": "Android-17-aarch64-64bit",
+      "arch": "aarch64",
+      "logical_cores": 8,
+      "cpus_allowed_list": "0-7",
+      "freq_clusters_khz": {
+        "1950000": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "2600000": [
+          4,
+          5,
+          6
+        ],
+        "3105000": [
+          7
+        ]
+      }
+    },
+    "gaje_bin": "target/release/gaje-cli",
+    "gaje_version": "gaje-cli 1.7.4",
+    "llama_cli_bin": "/data/data/com.termux/files/usr/bin/llama-cli",
+    "llama_cli_version": "version: 1.1.1 (build 0, commit unknown) | built with Clang 21.0.0 for Android aarch64",
+    "gaje_model": "models/production/smollm2_135m_from_q4.gaje",
+    "gaje_size_mib": 93.26060485839844,
+    "gguf_model": "models/source/SmolLM2-135M-Instruct-Q4_0.gguf",
+    "gguf_size_mib": 87.63607788085938,
+    "threads": [
+      1,
+      2,
+      4
+    ],
+    "tokens": 48,
+    "runs": 3,
+    "temp": 0.2,
+    "prompt": "At what temperature in Celsius does water boil?",
+    "repro_command": "python3 benchmarks/performance/bench_q4_vs_llamacpp.py --gaje-model models/production/smollm2_135m_from_q4.gaje --gguf-model models/source/SmolLM2-135M-Instruct-Q4_0.gguf --threads 1,2,4 --tokens 48 --runs 3 --temp 0.2"
+  },
+  "e2e_results": [
+    {
+      "engine": "**GAJE Engine** (`.gaje`)",
+      "threads_label": "auto",
+      "runs": [
+        {
+          "load_ms": 15.23,
+          "decode_tps": 18.4,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 2.61,
+          "sample": "Water boils at a specific temperature, typically around 180°C (352°F). To boil water in this range: 1. First, bring the boiling point of wat",
+          "wall_s": 2.7812381610128796,
+          "peak_rss_mib": 149.796875
+        },
+        {
+          "load_ms": 11.7,
+          "decode_tps": 20.1,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 2.38,
+          "sample": "Water boils at a temperature of around 212°C (450°F). To find out how hot the water is, we can use the boiling point of water. The boiling p",
+          "wall_s": 2.557645509004942,
+          "peak_rss_mib": 149.78125
+        },
+        {
+          "load_ms": 11.9,
+          "decode_tps": 15.6,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 3.07,
+          "sample": "Water boils at a temperature of around 212°C (375°F). To find out how much water it takes to boil, we can use the boiling point depression f",
+          "wall_s": 3.2317563899996458,
+          "peak_rss_mib": 149.828125
+        }
+      ],
+      "summary": {
+        "runs": 3,
+        "decode_tps_median": 18.4,
+        "decode_tps_range": [
+          15.6,
+          20.1
+        ],
+        "prefill_tps_median": null,
+        "load_ms_median": 11.9,
+        "wall_s_median": 2.7812381610128796,
+        "peak_rss_mib_median": 149.796875,
+        "tokens_median": 48,
+        "sample": "Water boils at a temperature of around 212°C (375°F). To find out how much water it takes to boil, we can use the boiling point depression f"
+      }
+    },
+    {
+      "engine": "**GAJE Engine** (`.gaje`)",
+      "threads_label": "1",
+      "runs": [
+        {
+          "load_ms": 11.4,
+          "decode_tps": 21.7,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 2.22,
+          "sample": "Water boils at a specific temperature, typically around 180°C (354°F). To boil water in this range: 1. First, bring the boiling point of the",
+          "wall_s": 2.3854872649972094,
+          "peak_rss_mib": 149.48828125
+        },
+        {
+          "load_ms": 12.42,
+          "decode_tps": 19.0,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 2.52,
+          "sample": "Water boils at a temperature of 212°C (375°F). To find out how much water it takes to boil, we can use the boiling point depression formula:",
+          "wall_s": 2.686982667990378,
+          "peak_rss_mib": 149.734375
+        },
+        {
+          "load_ms": 12.03,
+          "decode_tps": 23.2,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 2.07,
+          "sample": "Water boils at a temperature of around 212°C (375°F). To find out how much water it can boil, we need to know the boiling point and specific",
+          "wall_s": 2.2374517019925406,
+          "peak_rss_mib": 149.734375
+        }
+      ],
+      "summary": {
+        "runs": 3,
+        "decode_tps_median": 21.7,
+        "decode_tps_range": [
+          19.0,
+          23.2
+        ],
+        "prefill_tps_median": null,
+        "load_ms_median": 12.03,
+        "wall_s_median": 2.3854872649972094,
+        "peak_rss_mib_median": 149.734375,
+        "tokens_median": 48,
+        "sample": "Water boils at a temperature of around 212°C (375°F). To find out how much water it can boil, we need to know the boiling point and specific"
+      }
+    },
+    {
+      "engine": "**GAJE Engine** (`.gaje`)",
+      "threads_label": "2",
+      "runs": [
+        {
+          "load_ms": 15.57,
+          "decode_tps": 16.5,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 2.9,
+          "sample": "Water boils at a specific temperature, known as the boiling point. The boiling point of water is determined by its molecular structure and c",
+          "wall_s": 3.069176108998363,
+          "peak_rss_mib": 149.640625
+        },
+        {
+          "load_ms": 12.5,
+          "decode_tps": 16.8,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 2.85,
+          "sample": "Water boils at a temperature of around 212°C (375°F). To find out how much water it can boil, we need to know the boiling point and specific",
+          "wall_s": 3.0396918959886534,
+          "peak_rss_mib": 150.08203125
+        },
+        {
+          "load_ms": 12.38,
+          "decode_tps": 17.9,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 2.68,
+          "sample": "Water boils at a specific temperature, typically around 180°C (354°F). To boil water in this range: - First, bring the pot to a rolling boil",
+          "wall_s": 2.8558251969952835,
+          "peak_rss_mib": 149.37890625
+        }
+      ],
+      "summary": {
+        "runs": 3,
+        "decode_tps_median": 16.8,
+        "decode_tps_range": [
+          16.5,
+          17.9
+        ],
+        "prefill_tps_median": null,
+        "load_ms_median": 12.5,
+        "wall_s_median": 3.0396918959886534,
+        "peak_rss_mib_median": 149.640625,
+        "tokens_median": 48,
+        "sample": "Water boils at a specific temperature, typically around 180°C (354°F). To boil water in this range: - First, bring the pot to a rolling boil"
+      }
+    },
+    {
+      "engine": "**GAJE Engine** (`.gaje`)",
+      "threads_label": "4",
+      "runs": [
+        {
+          "load_ms": 11.91,
+          "decode_tps": 29.2,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 1.65,
+          "sample": "Water boils at a specific temperature, known as the boiling point. To find this, you can use the following formula: T = (10^(°C) × 2/3) + 5/",
+          "wall_s": 1.8059827079996467,
+          "peak_rss_mib": 149.21875
+        },
+        {
+          "load_ms": 12.94,
+          "decode_tps": 31.1,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 1.54,
+          "sample": "Water boils at a temperature of 212°C (375°F). To find out how much water it can boil, we need to know the boiling point and specific heat. ",
+          "wall_s": 1.6805802820017561,
+          "peak_rss_mib": 149.21484375
+        },
+        {
+          "load_ms": 11.98,
+          "decode_tps": 29.4,
+          "prefill_tps": null,
+          "tokens": 48,
+          "gen_s": 1.63,
+          "sample": "Water boils at a specific temperature, typically between 212°C (375°F) and above. To boil water in the range of 20–40 degrees Celsius is not",
+          "wall_s": 1.7798437099991133,
+          "peak_rss_mib": 149.015625
+        }
+      ],
+      "summary": {
+        "runs": 3,
+        "decode_tps_median": 29.4,
+        "decode_tps_range": [
+          29.2,
+          31.1
+        ],
+        "prefill_tps_median": null,
+        "load_ms_median": 11.98,
+        "wall_s_median": 1.7798437099991133,
+        "peak_rss_mib_median": 149.21484375,
+        "tokens_median": 48,
+        "sample": "Water boils at a specific temperature, typically between 212°C (375°F) and above. To boil water in the range of 20–40 degrees Celsius is not"
+      }
+    },
+    {
+      "engine": "`llama.cpp` (`llama-cli`)",
+      "threads_label": "1",
+      "runs": [
+        {
+          "load_ms": null,
+          "decode_tps": 155.3,
+          "prefill_tps": 537.7,
+          "tokens": null,
+          "gen_s": null,
+          "sample": "At 212 degrees Celsius, water boils.",
+          "wall_s": 0.906483887010836,
+          "peak_rss_mib": 391.6796875
+        },
+        {
+          "load_ms": null,
+          "decode_tps": 170.8,
+          "prefill_tps": 597.4,
+          "tokens": null,
+          "gen_s": null,
+          "sample": "At 100°C, the boiling point of water is reached. To convert Celsius to Fahrenheit, you need to multiply the temperature in Celsius by 1.0 an",
+          "wall_s": 0.914750529002049,
+          "peak_rss_mib": 392.1015625
+        },
+        {
+          "load_ms": null,
+          "decode_tps": 156.8,
+          "prefill_tps": 548.8,
+          "tokens": null,
+          "gen_s": null,
+          "sample": "At 100°C, the boiling point of water is reached. At 100°C, the molecules in the liquid water are in a state of motion, and the boiling point",
+          "wall_s": 1.1389331469981698,
+          "peak_rss_mib": 391.94140625
+        }
+      ],
+      "summary": {
+        "runs": 3,
+        "decode_tps_median": 156.8,
+        "decode_tps_range": [
+          155.3,
+          170.8
+        ],
+        "prefill_tps_median": 548.8,
+        "load_ms_median": null,
+        "wall_s_median": 0.914750529002049,
+        "peak_rss_mib_median": 391.94140625,
+        "tokens_median": null,
+        "sample": "At 100°C, the boiling point of water is reached. At 100°C, the molecules in the liquid water are in a state of motion, and the boiling point"
+      }
+    },
+    {
+      "engine": "`llama.cpp` (`llama-cli`)",
+      "threads_label": "2",
+      "runs": [
+        {
+          "load_ms": null,
+          "decode_tps": 153.5,
+          "prefill_tps": 728.1,
+          "tokens": null,
+          "gen_s": null,
+          "sample": "At 100°C, water boils.",
+          "wall_s": 0.9275257569970563,
+          "peak_rss_mib": 391.63671875
+        },
+        {
+          "load_ms": null,
+          "decode_tps": 6.1,
+          "prefill_tps": 563.3,
+          "tokens": null,
+          "gen_s": null,
+          "sample": "At 100°C, water boils.",
+          "wall_s": 2.6567221689911094,
+          "peak_rss_mib": 391.875
+        },
+        {
+          "load_ms": null,
+          "decode_tps": 4.2,
+          "prefill_tps": 536.0,
+          "tokens": null,
+          "gen_s": null,
+          "sample": "At 100°C, water boils.",
+          "wall_s": 3.464673666996532,
+          "peak_rss_mib": 391.92578125
+        }
+      ],
+      "summary": {
+        "runs": 3,
+        "decode_tps_median": 6.1,
+        "decode_tps_range": [
+          4.2,
+          153.5
+        ],
+        "prefill_tps_median": 563.3,
+        "load_ms_median": null,
+        "wall_s_median": 2.6567221689911094,
+        "peak_rss_mib_median": 391.875,
+        "tokens_median": null,
+        "sample": "At 100°C, water boils."
+      }
+    },
+    {
+      "engine": "`llama.cpp` (`llama-cli`)",
+      "threads_label": "4",
+      "runs": [
+        {
+          "load_ms": null,
+          "decode_tps": 177.6,
+          "prefill_tps": 938.0,
+          "tokens": null,
+          "gen_s": null,
+          "sample": "At 100°C, water boils.",
+          "wall_s": 0.8944303790049162,
+          "peak_rss_mib": 391.51953125
+        },
+        {
+          "load_ms": null,
+          "decode_tps": 124.8,
+          "prefill_tps": 807.6,
+          "tokens": null,
+          "gen_s": null,
+          "sample": "At 100°C, the water boils.",
+          "wall_s": 0.9376108809956349,
+          "peak_rss_mib": 391.765625
+        },
+        {
+          "load_ms": null,
+          "decode_tps": 137.3,
+          "prefill_tps": 992.4,
+          "tokens": null,
+          "gen_s": null,
+          "sample": "At 100 degrees Celsius, water boils.",
+          "wall_s": 0.914191040006699,
+          "peak_rss_mib": 391.59375
+        }
+      ],
+      "summary": {
+        "runs": 3,
+        "decode_tps_median": 137.3,
+        "decode_tps_range": [
+          124.8,
+          177.6
+        ],
+        "prefill_tps_median": 938.0,
+        "load_ms_median": null,
+        "wall_s_median": 0.914191040006699,
+        "peak_rss_mib_median": 391.59375,
+        "tokens_median": null,
+        "sample": "At 100 degrees Celsius, water boils."
+      }
+    }
+  ],
+  "llama_bench_results": [
+    {
+      "threads": 1,
+      "pp16_avg_ts": 604.137495,
+      "pp16_stddev_ts": 15.497116,
+      "tg_avg_ts": 189.118027,
+      "tg_stddev_ts": 0.446516,
+      "repack": true,
+      "model_size_mib": 85.932861328125,
+      "peak_rss_mib": 207.25
+    },
+    {
+      "threads": 2,
+      "pp16_avg_ts": 797.961958,
+      "pp16_stddev_ts": 74.065688,
+      "tg_avg_ts": 197.681819,
+      "tg_stddev_ts": 4.31955,
+      "repack": true,
+      "model_size_mib": 85.932861328125,
+      "peak_rss_mib": 207.08984375
+    },
+    {
+      "threads": 4,
+      "pp16_avg_ts": 835.134057,
+      "pp16_stddev_ts": 304.344156,
+      "tg_avg_ts": 209.133891,
+      "tg_stddev_ts": 16.994429,
+      "repack": true,
+      "model_size_mib": 85.932861328125,
+      "peak_rss_mib": 207.25390625
+    }
+  ]
+}

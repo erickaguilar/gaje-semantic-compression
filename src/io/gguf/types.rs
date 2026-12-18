@@ -75,6 +75,9 @@ pub enum GGMLType {
     Q5_K = 13,
     Q6_K = 14,
     Q8_K = 15,
+    BF16 = 30,
+    TQ2_0 = 35,
+    I2_S = 36,
 }
 
 #[derive(Debug, Clone)]

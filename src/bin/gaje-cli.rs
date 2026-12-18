@@ -44,6 +44,10 @@ struct Cli {
     /// Número de capas a descargar en GPU (Vulkan/WGPU)
     #[arg(long, global = true, default_value_t = 0)]
     gpu_layers: usize,
+
+    /// Número de hilos de CPU para inferencia (por defecto: auto-ajustado por topología CPU/big.LITTLE)
+    #[arg(long, global = true)]
+    threads: Option<usize>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -344,7 +348,7 @@ struct ExportFlatArgs {
     #[arg(short, long)]
     tokenizer: Option<String>,
 
-    /// Esquema de cuantización: 1=Q4_0 (default), 2=Q8_0, 3=Q2_0
+    /// Esquema de cuantización: 1=Q4_0 (default), 2=Q8_0, 3=Q2_0, 4=I2_S (BitNet b1.58)
     #[arg(long, default_value_t = 1)]
     quant_format: u32,
 
@@ -612,6 +616,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     .expect("Error configurando el manejador de señales");
 
     let cli = Cli::parse();
+    let _thread_cfg = _impl::compute::power::configure_rayon_pool(cli.threads);
 
     match cli.command {
         Some(Commands::Doctor) => {

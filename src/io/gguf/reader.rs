@@ -120,6 +120,9 @@ impl GGUFReader {
                 13 => GGMLType::Q5_K,
                 14 => GGMLType::Q6_K,
                 15 => GGMLType::Q8_K,
+                30 => GGMLType::BF16,
+                35 => GGMLType::TQ2_0,
+                36 => GGMLType::I2_S,
                 _ => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,
@@ -315,6 +318,15 @@ pub(crate) fn tensor_size_bytes(info: &GGUFTensorInfo) -> usize {
         GGMLType::Q6_K => {
             // Q6_K: superbloques de 256 elementos = 210 bytes.
             ((n_elements + 255) / 256 * 210) as usize
+        }
+        GGMLType::BF16 => (n_elements * 2) as usize,
+        GGMLType::TQ2_0 => {
+            // TQ2_0: bloques de 256 trits = 64 bytes qs + 2 bytes f16 scale = 66 bytes.
+            ((n_elements + 255) / 256 * 66) as usize
+        }
+        GGMLType::I2_S => {
+            // bitnet.cpp I2_S: 2 bits/peso empaquetados + cola de 32 bytes con escala f32.
+            ((n_elements + 3) / 4 + 32) as usize
         }
         _ => 0, // Fallback
     }

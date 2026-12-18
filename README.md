@@ -8,9 +8,9 @@
 [![Language: English](https://img.shields.io/badge/Language-English-blue.svg)](README.en.md)
 [![Language: 中文](https://img.shields.io/badge/Language-%E4%B8%AD%E6%96%87-red.svg)](README.zh.md)
 
-**GAJE (Genomic Adaptive Joint Embedding)** es un motor de inferencia nativa en Rust y compresión de alta densidad para Modelos de Lenguaje Masivos (LLMs). En producción comprime el cuerpo del transformer a **4-bits por peso (Q4_0, 16 centroides optimizados)** y mantiene los embeddings críticos (`token_embd` y `lm_head`) en **FP32**, dentro del formato plano unificado **`.gaje` v2** de acceso zero-copy por mapeo de memoria (mmap). Incluye el servidor HTTP de producción soberano **`gaje-server` (Zero-Python Runtime)** con streaming SSE token-a-token en tiempo real, hot-swap concurrente, capacidades adaptativas de mutación in-place, memoria persistente **Island Model `.gmem`**, cabeceras autodescriptivas dinámicas (**`ArchitectureDescriptor`**) y motor **WebAssembly In-Browser (Zero-Server)**.
+**GAJE (Genomic Adaptive Joint Embedding)** es un motor de inferencia nativa en Rust y compresión de alta densidad para Modelos de Lenguaje Masivos (LLMs). En producción comprime el cuerpo del transformer a **4-bits por peso (`Q4_0`, bloques de 32 pesos)** y mantiene los embeddings (`token_embd` y `lm_head`) en **`Q8_0` tied** (perfil compacto por defecto, `93.26 MiB` en SmolLM2-135M) o **FP32** (híbrido heredado), dentro del formato plano unificado **`.gaje` v2** de acceso zero-copy por mapeo de memoria (mmap). Incluye el servidor HTTP de producción soberano **`gaje-server` (Zero-Python Runtime)** con streaming SSE token-a-token en tiempo real, hot-swap concurrente, capacidades adaptativas de mutación in-place, memoria persistente **Island Model `.gmem`**, cabeceras autodescriptivas dinámicas (**`ArchitectureDescriptor`**) y motor **WebAssembly In-Browser (Zero-Server)**.
 
-> **2-bits (experimental):** la cuantización de **2-bits por peso (4 estados `00=A`, `01=C`, `11=G`, `10=T`)** se desarrolla en el módulo neuromórfico (`src/nn/spiking`) y quedó documentada como frente de investigación (inviable en hardware comercial por costo de cómputo). **La ruta de producción certificada es Q4_0 + FP32.**
+> **Módulos experimentales (`--features experimental`):** la cuantización de **2-bits (`Q2_0`)**, el frente neuromórfico (`src/nn/spiking`), el muestreo heurístico (`sintergic`, `lagrangian`) y el soporte inicial ternario **BitNet `I2_S`** viven aislados fuera del perfil mínimo de producción (`--no-default-features --features native`). **La ruta de producción certificada es `Q4_0` + embeddings `Q8_0` tied / FP32.**
 
 ---
 
@@ -22,11 +22,11 @@ Los modelos oficiales listos para ejecución nativa en servidor o WebAssembly en
 | :--- | :---: | :---: | :---: | :--- |
 | **`gaje_nano_1.5b.gaje`** | `.gaje` v2 | **1.23 GB** | WebAssembly (Móvil / Web) | Ultra-rápido, bajo consumo RAM, ideal para teléfonos. |
 | **`gaje_prime_3b.gaje`** | `.gaje` v2 | **2.24 GB** | WASM Desktop / Cloud | Equilibrado, alta coherencia contextual y lógica general. |
-| **`gaje_ultra_7b.gaje`** | `.gaje` v2 | **4.88 GB** | Servidor / Cloud Nativo | Razonamiento profundo, codificación y tareas complejas. |
+| **`gaje_ultra_7b.gaje`** *(Experimental / >3B)* | `.gaje` v2 | **4.88 GB** | Servidor / Cloud Nativo *(Fuera de certificación edge)* | Razonamiento profundo; excede el límite edge certificado (`0.1B–3B`). |
 
 ---
 
-## 🔬 Estado Empírico y Certificación del Motor (v1.7.0-alpha)
+## 🔬 Estado Empírico y Certificación del Motor (v1.7.4-alpha)
 
 Siguiendo el **Mandato de Verdad Empírica** ([`docs/meta/EMPIRICAL_TRUTH_STATE.md`](docs/meta/EMPIRICAL_TRUTH_STATE.md)), el motor GAJE Helix cuenta con la siguiente certificación oficial:
 
@@ -59,10 +59,12 @@ Siguiendo el **Mandato de Verdad Empírica** ([`docs/meta/EMPIRICAL_TRUTH_STATE.
 | **Qwen2 0.5B Instruct** | `.gaje` Híbrido v2 | 19.20-23.00 tok/s | ~498 MiB | 13.9-16.7× |
 | **SmolLM2 135M Instruct** | `.gaje` Zero-Copy | 28.28-32.10 tok/s | ~472 MB | 20.5-23.3× |
 
-### 📈 Comparación vs PyTorch FP32
+### 📈 Referencia de Paridad Funcional vs. PyTorch FP32 (CPU)
 
-| Formato | Throughput | Consumo Memoria | Speedup |
-|---------|------------|-----------------|---------|
+> **Nota metodológica:** Esta tabla compara `Q4_0` nativo contra **PyTorch FP32 sin cuantizar** (línea base de paridad funcional, no un competidor cuantizado equivalente). Para la comparativa directa en igualdad de cuantización `Q4_0` frente a `llama.cpp`, ver la sección siguiente.
+
+| Formato | Throughput | Consumo Memoria | Speedup vs. FP32 |
+|---------|------------|-----------------|------------------|
 | **HuggingFace PyTorch FP32** | 1.38 tok/s | 1,980 MB | 1× |
 | **GAJE Engine nativo `.gaje`** | 19-32 tok/s | 448 MB RSS (**77% menos**) | **14-23×** |
 
@@ -79,20 +81,43 @@ Se ejecutó la prueba A/B ciega y de paridad en la misma máquina comparando el 
 
 ---
 
-### ⚡ 2. Rendimiento Multimodelo Certificado en Producción (Ryzen 7 5800H)
+### ⚡ 2. Rendimiento Multimodelo Certificado en Producción (Ryzen 7 5800H, AVX2/FMA)
 
-| Modelo / Arquitectura | Formato Binario | Respuesta Factual Certificada | Throughput CPU | Tiempo de Carga Cold Start | Consumo de RAM Viva |
+| Modelo / Arquitectura | Formato Binario | Respuesta Factual Certificada | Throughput CPU (AVX2/FMA) | Tiempo de Carga Cold Start | Consumo de RAM Viva |
 | :--- | :---: | :--- | :---: | :---: | :---: |
-| **Qwen2.5 1.5B Instruct** | **`.gaje` (Híbrido v2)** | Español: *"La capital de Francia es París."* | **`11.31 - 12.13 tok/s`** | **`< 0.75 ms` (mmap)** | **`2.6 GB` (Virtual)** |
+| **Qwen2.5 1.5B Instruct** | **`.gaje` (Híbrido v2)** | Español: *"La capital de Francia es París."* | **`11.31 - 12.13 tok/s`** *(4.79 tok/s en baseline previo sin SIMD)* | **`< 0.75 ms` (mmap)** | **`2.6 GB` (Virtual)** |
 | **Qwen2 0.5B Instruct** | **`.gaje` (Híbrido v2)** | Chino: *"木星"* (Júpiter) / Español: *"París"* | **`19.20 - 23.00 tok/s`** | **`< 0.75 ms` (mmap)** | **`~498 MiB` (~74% vs FP32)** |
 | **SmolLM2 135M Instruct** | **`.gaje` (Zero-Copy)** | Inglés: *"Berlin."* / *"100°C"* | **`28.28 - 32.10 tok/s`** | **`< 0.75 ms` (mmap)** | **`~472 MB` (cuerpo Q4_0 + embeddings FP32)** |
 
 > [!IMPORTANT]
-> **Formato .gaje v2 Híbrido**: Para preservar la fidelidad semántica y evitar el colapso del vocabulario multilingüe en idiomas CJK y europeos, el formato binario `.gaje` (con alias retrocompatible `.flat`) almacena las capas críticas de embeddings (`token_embd` y `lm_head`) en **FP32** (4 bytes/peso), mientras que el cuerpo del transformador (los bloques de atención y FFN) se comprime en **Q4_0** (4-bits) o **Q2_0** (2-bits).
+> **Formato `.gaje` v2 (`Q4_0` + `Q8_0` tied / `FP32`)**: Para preservar la fidelidad semántica multilingüe con huella compacta, el formato `.gaje` (alias `.flat`) almacena el cuerpo del transformador en **`Q4_0`** y los embeddings críticos (`token_embd` y `lm_head`) en **`Q8_0` tied** (modelo `smollm2_135m_from_q4.gaje`: **93.26 MiB**) o **`FP32`** en exportaciones híbridas heredadas.
 
 ---
 
-### 🏝️ 3. Island Model (.gmem) & Protocolo MCP: Memoria Hipocampal RAG Submilisegundo
+### ⚡ 3. Comparativa Reproducible Q4_0 vs. `llama.cpp` (Pixel 9 `aarch64-android`)
+
+Medición directa en igualdad de modelo y cuantización (`SmolLM2-135M-Instruct`, `Q4_0`, `48` tokens, mediana de 3 ejecuciones sobre **Google Pixel 9** con `Cpus_allowed_list: 0-7`):
+
+| Motor | Hilos | Decode Motor (`tok/s`) | Carga Mmap (`ms`) | Wall E2E (`s`) | Peak RSS (`MiB`) |
+|---|---:|---:|---:|---:|---:|
+| **GAJE Engine** (`smollm2_135m_from_q4.gaje`) | `auto` *(2T + afinidad)* | **18.4** *(15.6–20.1)* | **11.90** | 2.78 | **149.8** |
+| **GAJE Engine** (`smollm2_135m_from_q4.gaje`) | `1` | **21.7** *(19.0–23.2)* | 12.03 | 2.39 | **149.7** |
+| **GAJE Engine** (`smollm2_135m_from_q4.gaje`) | `4` | **29.4** *(29.2–31.1)* | 11.98 | 1.78 | **149.2** |
+| **`llama.cpp`** (`llama-cli -st -ngl 0`) | `1` | **156.8** | — | 0.91 | 391.9 |
+| **`llama.cpp`** (`llama-cli -st -ngl 0`) | `2` *(sin afinidad)* | **6.1** *(4.2–153.5)* | — | 2.66 | 391.9 |
+| **`llama.cpp`** (`llama-cli -st -ngl 0`) | `4` | **137.3** | — | 0.91 | 391.6 |
+| **`llama.cpp`** (`llama-bench tg48`) | `1 / 2 / 4` | **189.1 / 197.7 / 209.1** | — | — | 207.1 |
+
+* **Lectura empírica:** `llama.cpp` lidera ampliamente en throughput bruto (`repack=true` con `i8mm`/`dotprod`), mientras GAJE mantiene una huella **Peak RSS ~2.6× menor** (`~149 MiB` vs. `~392 MiB` en `llama-cli`), arranque `mmap` en ~12 ms y evita la caída por contención `big.LITTLE` gracias a su afinidad automática a núcleos de rendimiento.
+* **Reproducción y reportes:**
+  ```bash
+  python3 benchmarks/performance/bench_q4_vs_llamacpp.py --threads 1,2,4 --tokens 48 --runs 3
+  ```
+  Reportes detallados: [`docs/reports/BENCHMARK_Q4_VS_LLAMACPP.md`](docs/reports/BENCHMARK_Q4_VS_LLAMACPP.md) y [`docs/reports/PIXEL9_ARM64_PLAN3_BENCHMARK.md`](docs/reports/PIXEL9_ARM64_PLAN3_BENCHMARK.md).
+
+---
+
+### 🏝️ 4. Island Model (.gmem) & Protocolo MCP: Memoria Hipocampal RAG Submilisegundo
 
 El sistema integra recuperación y persistencia de memoria asociativa contextual en tiempo real mediante índices binarios planos `.gmem` alineados a 64 bytes y puente nativo con el **Model Context Protocol (MCP)**:
 
@@ -103,6 +128,7 @@ El sistema integra recuperación y persistencia de memoria asociativa contextual
 * **Certificación E2E de Qwen2.5-1.5B**: Demostrada discriminación factual óptima ($+15.54\%$ sobre trampas estructurales, $+55.73\%$ sobre distractores léxicos y $+33.58\%$ en cross-checks) documentada en [`docs/certifications/QWEN_1_5B_PRODUCTION_RAG_CERTIFICATION.md`](docs/certifications/QWEN_1_5B_PRODUCTION_RAG_CERTIFICATION.md).
 * **Telemetría Canónica de 6 Estados**: Supervisión en tiempo real en SSE y HUD (`memory_injected`, `rejected_low_similarity`, `rejected_entropy_gap`, etc.).
 * **Presupuesto de Contexto**: Inyección protegida dentro del bloque de sistema (`ChatML` / `Llama3`) preservando la fidelidad de turnos.
+* **Certificación E2E del Stack Soberano y BitNet `I2_S`**: Prueba en vivo sin mocks (`gaje-cli serve` + `.gaje` + `.gmem` + `gaje-cli mcp`) y pipeline BitNet `I2_S` verificados en [`docs/reports/SOVEREIGN_STACK_AND_BITNET_E2E_CERTIFICATION.md`](docs/reports/SOVEREIGN_STACK_AND_BITNET_E2E_CERTIFICATION.md).
 
 ---
 
@@ -124,21 +150,21 @@ $$\mathcal{L} = T - V$$
 
 ---
 
-## 📂 Organización del Repositorio (`v1.7.2-alpha`)
+## 📂 Organización del Repositorio (`v1.7.4-alpha`)
 
 ```text
 gaje-semantic-compression/
 ├── src/                    # Núcleo Nativo en Rust (Kernels SIMD, LLM Engine, KV-Cache, Mmap Loader)
 │   ├── bin/gaje-cli.rs     # CLI soberano único (sin scripts monolíticos descartables)
 │   ├── cli/                # Capa de presentación y subcomandos de terminal (models, tools)
-│   ├── compute/            # Motor numérico puro (sintergic, sampling, kernels SIMD, quantize)
+│   ├── compute/            # Motor numérico puro (kernels SIMD, quantize, power, island)
 │   ├── core/               # Estructuras base (gtok, tokenizadores, memoria de sesión de anillo, DNI)
 │   ├── io/                 # E/S mmap zero-copy (adaptive, flat_reader, flat_writer, gguf/, gmem)
-│   ├── nn/                 # Capas neuronales (WeightStorage, GenomicLLM, Spiking, Distiller)
+│   ├── nn/                 # Capas neuronales (WeightStorage, GenomicLLM; spiking/distiller tras feature experimental)
 │   └── server/             # Servidor HTTP embebido nativo con streaming SSE (tiny_http)
 ├── python/gaje/            # Puente PyO3 y Wrappers de Inferencia Nativas
 ├── examples/               # Demos de núcleo, Web UI, notebooks y utilidades Rust
-│   └── ui/web_ui/          # Interfaz Visual Web UI (http://localhost:8080) y Servidor server.py
+│   └── ui/web_ui/          # Interfaz Web PWA chat-only (embebida en gaje-cli serve o servible vía HTTP estático)
 ├── tests/                  # Suite de Pruebas (unit, integration, metrics, training, ui_e2e)
 ├── scripts/                # Herramientas de Mantenimiento y Transmutadores
 ├── benchmarks/             # Benchmarks de rendimiento (perplexity, decode, flat, RAG)
@@ -161,48 +187,58 @@ GAJE Helix se distribuye y ejecuta como un **ejecutable nativo autónomo en Rust
 
 ### 1. Compilación del Ejecutable Nativo
 ```bash
-# Compilar binario de producción optimizado
+# Compilar binario de producción optimizado (native + GPU Vulkan/WGPU)
 cargo build --release --bin gaje-cli
+
+# Perfil mínimo CPU-only (sin dependencias Vulkan/WGPU)
+cargo build --release --no-default-features --features native --bin gaje-cli
+
+# Incluir módulos de investigación congelados/experimentales
+cargo build --release --features "native,gpu,experimental" --bin gaje-cli
 ```
 
 ### 2. Comandos Principales de `gaje-cli`
 
 ```bash
 # Iniciar servidor HTTP nativo (Zero-Python) con streaming SSE en tiempo real y Web UI embebida
-./target/release/gaje-cli serve --port 8080
+./target/release/gaje-cli serve --port 8080 --chat-only
 
-# Sesión interactiva de Chat REPL en terminal
-./target/release/gaje-cli chat --model models/production/gaje_pico_135m.gaje
+# Sesión interactiva de Chat REPL en terminal (auto-ajusta hilos/afinidad big.LITTLE en Android/ARM64)
+./target/release/gaje-cli chat --model models/production/smollm2_135m.gaje
+
+# Sobrescribir hilos de CPU (--threads) o descargar capas en GPU (--gpu-layers)
+./target/release/gaje-cli --threads 4 chat --model models/production/smollm2_135m.gaje --prompt "Hola"
 
 # Descargar modelos directamente desde Hugging Face
 ./target/release/gaje-cli pull pico
 
 # Catálogo e inspección estructural de modelos locales
 ./target/release/gaje-cli models list
-./target/release/gaje-cli models inspect models/production/gaje_pico_135m.gaje
+./target/release/gaje-cli models inspect models/production/smollm2_135m.gaje
 
 # Mutación genómica in-place sobre centroides (.gaje)
-./target/release/gaje-cli mutate --model models/production/gaje_pico_135m.gaje --rate 0.05
+./target/release/gaje-cli mutate --model models/production/smollm2_135m.gaje --rate 0.05
 
 # Inspección de linaje genético y generaciones adaptativas
-./target/release/gaje-cli history --model models/production/gaje_pico_135m.gaje
+./target/release/gaje-cli history --model models/production/smollm2_135m.gaje
 
 # Exportar cualquier modelo (.gguf, .gaje) a formato plano zero-copy v2
 ./target/release/gaje-cli export-flat models/source/model.gguf -o models/production/model.gaje
 
 # Benchmark de latencia (TTFT), Throughput (TPS) y Perplejidad (PPL)
-./target/release/gaje-cli benchmark --model models/production/gaje_pico_135m.gaje --tokens 64
+./target/release/gaje-cli benchmark --model models/production/smollm2_135m.gaje --tokens 64
 
 # Auditoría matemática de tensores (chequeo de 0 NaNs/Infs y entropía de centroides)
-./target/release/gaje-cli audit models/production/gaje_pico_135m.gaje
+./target/release/gaje-cli audit models/production/smollm2_135m.gaje
 
-# Diagnóstico de extensiones de hardware (AVX2, AVX512, NEON, FMA)
+# Diagnóstico de extensiones de hardware (AVX2, AVX512, NEON, FMA, topología big.LITTLE)
 ./target/release/gaje-cli doctor
 ```
 
 ### 3. Suite de Validación y Pruebas
 ```bash
-# Ejecutar suite nativa completa en Rust
+# Ejecutar suite nativa completa en Rust (CPU-only y perfil por defecto)
+cargo test --lib --no-default-features --features native
 cargo test --lib
 cargo test --test cli_standalone_test
 ```
@@ -226,7 +262,7 @@ Para prevenir expectativas desalineadas antes de evaluar o desplegar el sistema:
 Este proyecto se rige por la **Verdad Empírica Certificada**. Las siguientes restricciones no son descuidos de implementación, sino decisiones de diseño deliberadas y propiedades matemáticas medidas formalmente:
 
 ### 1. Piso de Compresión Fiel: Q4_0
-La cuantización por debajo de 4 bits (Q3_0, Q2_0) colapsa la coherencia semántica en contextos autorregresivos largos. Certificado empíricamente con similitud semántica $S_c < 0.40$ en capas intermedias y de salida (`tests/test_attention_ablation.rs`, `tests/test_ffn_bitdepth_isolation.rs`). La amplificación angular acumulada en la función Softmax vuelve matemáticamente inviable la compresión a 2-bits en transformers autoregresivos estándar. **La ruta de producción certificada es Q4_0 + embeddings FP32.**
+La cuantización por debajo de 4 bits (Q3_0, Q2_0) colapsa la coherencia semántica en contextos autorregresivos largos. Certificado empíricamente con similitud semántica $S_c < 0.40$ en capas intermedias y de salida (`tests/test_attention_ablation.rs`, `tests/test_ffn_bitdepth_isolation.rs`). La amplificación angular acumulada en la función Softmax vuelve matemáticamente inviable la compresión a 2-bits en transformers autoregresivos estándar. **La ruta de producción certificada es `Q4_0` + embeddings `Q8_0` tied / `FP32`.** (Los módulos experimentales —incluido `I2_S` ternario inicial y 2-bits neuromórfico— se aíslan detrás de `--features experimental` o variantes específicas).
 
 ### 2. Retrieval Semántico y Paráfrasis
 El extractor hipocampal (`embed_text`) ejecuta *Weighted Mean Pooling* sobre los embeddings de entrada ($W_E \in \mathbb{R}^{V \times D}$) sin pasar por los bloques del transformer, logrando una latencia $< 0.5\text{ ms}$ con $0\text{ MB}$ de RAM adicional.
