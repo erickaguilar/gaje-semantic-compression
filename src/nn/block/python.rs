@@ -48,6 +48,8 @@ impl RustGenomicBlock {
             fused_gate_up: None,
             mla: None,
             moe: None,
+            attn_sub_norm: None,
+            ffn_sub_norm: None,
         }
     }
     pub fn forward(&mut self, x: Vec<f32>, pos: usize) -> PyResult<Vec<f32>> {

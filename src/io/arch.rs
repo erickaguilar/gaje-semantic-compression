@@ -14,6 +14,7 @@ pub enum ModelFamily {
     Gemma = 5,
     Qwen3 = 6,
     Unknown = 7,
+    BitNet = 8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,6 +147,15 @@ impl ArchitectureDescriptor {
                     "gemma".to_string(),
                     "interleaved".to_string(),
                     "geglu".to_string(),
+                )
+            } else if name_lower.contains("bitnet") || name_lower.contains("b1.58") {
+                (
+                    ModelFamily::BitNet,
+                    500000.0,
+                    false,
+                    "llama".to_string(),
+                    "split".to_string(),
+                    "relu2".to_string(),
                 )
             } else if name_lower.contains("llama") {
                 (

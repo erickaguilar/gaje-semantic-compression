@@ -815,6 +815,40 @@ pub fn transcode_gguf_q4_1_to_blocks(
     blocks
 }
 
+/// Preserva exactamente pesos ternarios nativos (`{-s, 0, +s}`, provenientes de GGUF `I2_S` o `TQ2_0`)
+/// en bloques `I2SBlock` sin distorsionar la escala por la fracción de ceros del bloque.
+pub fn transcode_ternary_f32_to_i2_s(weights: &[f32]) -> Vec<crate::io::header::I2SBlock> {
+    use crate::io::header::I2SBlock;
+    weights
+        .par_chunks(32)
+        .map(|chunk| {
+            let max_abs = chunk.iter().map(|w| w.abs()).fold(0.0f32, f32::max);
+            if max_abs < 1e-7 {
+                return I2SBlock {
+                    scale: f16::from_f32(0.0),
+                    qs: [0b01_01_01_01; 8],
+                };
+            }
+            let thresh = 0.5 * max_abs;
+            let mut block = I2SBlock {
+                scale: f16::from_f32(max_abs),
+                qs: [0b01_01_01_01; 8],
+            };
+            for (idx, &w) in chunk.iter().enumerate() {
+                let trit = if w > thresh {
+                    1i8
+                } else if w < -thresh {
+                    -1i8
+                } else {
+                    0i8
+                };
+                block.set_trit(idx, trit);
+            }
+            block
+        })
+        .collect()
+}
+
 /// Cuantiza un slice de pesos FP32 al formato ternario BitNet b1.58 (`I2SBlock`, 10 bytes por 32 pesos):
 /// usa absmean `γ = mean(|W|)` por bloque y redondeo ternario a `{-1, 0, +1}`.
 pub fn quantize_to_i2_s(weights: &[f32]) -> Vec<crate::io::header::I2SBlock> {

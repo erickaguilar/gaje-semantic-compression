@@ -98,7 +98,16 @@ impl RustGenomicBlock {
             };
 
             let attn_out = self.attn.forward_attention_core(q, k, v, pos)?;
-            self.w_o.forward_core(attn_out, modulation, activate_rna)?
+            let attn_in = if let Some(ref sub_norm) = self.attn_sub_norm {
+                if sub_norm.len() == attn_out.len() {
+                    unsafe { crate::compute::kernels::rms_norm(&attn_out, sub_norm, self.eps) }
+                } else {
+                    attn_out
+                }
+            } else {
+                attn_out
+            };
+            self.w_o.forward_core(attn_in, modulation, activate_rna)?
         };
 
         let mut x_post = x;
@@ -138,6 +147,10 @@ impl RustGenomicBlock {
                 let mut out = vec![0.0f32; gate.len()];
                 crate::compute::kernels::geglu(&gate, &up, &mut out);
                 out
+            } else if self.act_fn == "relu2" || self.act_fn == "relu2_glu" {
+                let mut out = vec![0.0f32; gate.len()];
+                crate::compute::kernels::relu2_glu(&gate, &up, &mut out);
+                out
             } else if self.act_fn == "reluglu" || self.act_fn == "relu_glu" {
                 let mut out = vec![0.0f32; gate.len()];
                 crate::compute::kernels::relu_glu(&gate, &up, &mut out);
@@ -169,6 +182,12 @@ impl RustGenomicBlock {
                             *out *= s;
                         }
                     }
+                }
+            }
+            if let Some(ref sub_norm) = self.ffn_sub_norm {
+                if sub_norm.len() == ffn_out.len() {
+                    ffn_out =
+                        unsafe { crate::compute::kernels::rms_norm(&ffn_out, sub_norm, self.eps) };
                 }
             }
             self.w_down

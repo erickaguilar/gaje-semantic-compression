@@ -74,6 +74,8 @@ pub struct RustGenomicBlock {
     pub fused_gate_up: Option<GenomicLinear>,
     pub mla: Option<crate::nn::attention::MlaAttention>,
     pub moe: Option<crate::nn::moe::MoeRouter>,
+    pub attn_sub_norm: Option<Vec<f32>>,
+    pub ffn_sub_norm: Option<Vec<f32>>,
 }
 
 #[cfg(not(feature = "python"))]
@@ -100,6 +102,8 @@ pub struct RustGenomicBlock {
     pub fused_gate_up: Option<GenomicLinear>,
     pub mla: Option<crate::nn::attention::MlaAttention>,
     pub moe: Option<crate::nn::moe::MoeRouter>,
+    pub attn_sub_norm: Option<Vec<f32>>,
+    pub ffn_sub_norm: Option<Vec<f32>>,
 }
 
 pub use crate::nn::block::cache::*;

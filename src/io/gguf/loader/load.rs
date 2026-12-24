@@ -309,6 +309,8 @@ impl GGUFLoader {
 
             let attn_norm = self.load_f32_tensor(&format!("{}attn_norm.weight", p))?;
             let ffn_norm = self.load_f32_tensor(&format!("{}ffn_norm.weight", p))?;
+            let attn_sub_norm = self.load_f32_tensor_optional(&format!("{}attn_sub_norm.weight", p));
+            let ffn_sub_norm = self.load_f32_tensor_optional(&format!("{}ffn_sub_norm.weight", p));
             let attn = GenomicAttention::new(
                 config.n_head,
                 config.n_head_kv,
@@ -318,7 +320,7 @@ impl GGUFLoader {
                 config.config.rope_base,
                 config.config.rope_style.clone(),
             );
-            blocks.push(RustGenomicBlock::new(
+            let mut block = RustGenomicBlock::new(
                 i,
                 attn,
                 q_gen,
@@ -334,7 +336,10 @@ impl GGUFLoader {
                 config.config.use_genomic_norm,
                 1.0,
                 config.config.rna_threshold,
-            ));
+            );
+            block.attn_sub_norm = attn_sub_norm;
+            block.ffn_sub_norm = ffn_sub_norm;
+            blocks.push(block);
         }
         let output_norm = self.load_f32_tensor("output_norm.weight")?;
         if preserved_count > 0 {

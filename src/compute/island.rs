@@ -298,6 +298,79 @@ impl IslandOrchestrator {
         results.into_iter().map(|(res, _)| res).collect()
     }
 
+    /// Recuperación Híbrida (Vectorial Whitened + BM25 ligero fusionados por Reciprocal Rank Fusion).
+    /// Mejora el recall en consultas multilingües y entidades técnicas exactas (AVX2, RoPE, 100°C, códigos).
+    pub fn retrieve_context_hybrid(
+        &self,
+        query_text: &str,
+        query_vector: &[f32],
+        top_k: usize,
+        filter_niche: Option<IslandNiche>,
+    ) -> Vec<IslandSearchResult> {
+        use crate::compute::rag::{rrf_fuse, Bm25Index};
+        use std::collections::HashMap;
+
+        let candidate_k = (top_k * 4).max(16);
+        let mut vec_results = self.retrieve_context(query_vector, candidate_k);
+        if let Some(n) = filter_niche {
+            vec_results.retain(|r| r.niche == n);
+        }
+
+        // Mapa completo de entradas candidatas (para poder recuperar documentos rescatados solo por BM25)
+        let mut all_docs: Vec<(u64, IslandNiche, &str)> = Vec::new();
+        let niches = [
+            (IslandNiche::Episodic, &self.episodic),
+            (IslandNiche::Documental, &self.documental),
+            (IslandNiche::Conversational, &self.conversational),
+        ];
+        for (niche, db) in niches {
+            if let Some(f) = filter_niche {
+                if f != niche {
+                    continue;
+                }
+            }
+            for e in &db.entries {
+                all_docs.push((e.id, niche, e.text.as_str()));
+            }
+        }
+        if all_docs.is_empty() {
+            return Vec::new();
+        }
+
+        let bm25 = Bm25Index::build(all_docs.iter().map(|&(id, _, text)| (id, text)));
+        let bm25_hits = bm25.search(query_text, candidate_k);
+
+        let vec_ids: Vec<u64> = vec_results.iter().map(|r| r.id).collect();
+        let bm25_ids: Vec<u64> = bm25_hits.iter().map(|&(id, _)| id).collect();
+        let fused = rrf_fuse(&vec_ids, &bm25_ids, 60.0);
+
+        let vec_map: HashMap<u64, IslandSearchResult> =
+            vec_results.into_iter().map(|r| (r.id, r)).collect();
+        let doc_map: HashMap<u64, (IslandNiche, &str)> = all_docs
+            .into_iter()
+            .map(|(id, n, t)| (id, (n, t)))
+            .collect();
+
+        let mut out = Vec::with_capacity(top_k);
+        for (id, rrf_score) in fused.into_iter().take(top_k) {
+            if let Some(mut res) = vec_map.get(&id).cloned() {
+                // Conservar similitud coseno si ya existía, o elevar piso mínimo si fue rescatado por BM25
+                if res.similarity <= 0.0 {
+                    res.similarity = (rrf_score * 30.0).min(0.99);
+                }
+                out.push(res);
+            } else if let Some(&(niche, text)) = doc_map.get(&id) {
+                out.push(IslandSearchResult {
+                    niche,
+                    id,
+                    similarity: (rrf_score * 30.0).min(0.99),
+                    text: text.to_string(),
+                });
+            }
+        }
+        out
+    }
+
     /// Aplica una rotación / transformación ortogonal que desacopla los nichos en R^D
     /// preservando la norma euclidiana del vector (R^T R = I).
     pub fn project_niche_vector(niche: IslandNiche, vector: &[f32]) -> Vec<f32> {
@@ -982,7 +1055,7 @@ impl IslandOrchestrator {
                     + orch.documental.entries.len()
                     + orch.conversational.entries.len();
                 if total > 0 {
-                    println!(
+                    eprintln!(
                         "🧠 [Island Memory] Vinculados {} recuerdos desde {:?} (E:{}, D:{}, C:{})",
                         total,
                         mem_dir,
@@ -1456,7 +1529,7 @@ pub fn configure_model_memory(
         if let Some(mu_path) = resolve_mu_vector_path(model_path) {
             match load_mu_vector(&mu_path, dim) {
                 Ok(mu) => {
-                    println!("🧬 [Island Memory] Vector satélite μ cargado ({:?}, dim={}) -> Whitening activo (τ*=0.33)", mu_path, dim);
+                    eprintln!("🧬 [Island Memory] Vector satélite μ cargado ({:?}, dim={}) -> Whitening activo (τ*=0.33)", mu_path, dim);
                     return (0.33, true, Some(mu), false);
                 }
                 Err(e) => {
@@ -1482,7 +1555,7 @@ pub fn configure_model_memory(
         if let Some(mu_path) = resolve_mu_vector_path(model_path) {
             match load_mu_vector(&mu_path, dim) {
                 Ok(mu) => {
-                    println!("🧬 [Island Memory] Vector satélite μ cargado ({:?}, dim={}) -> Whitening activo (τ*={:.2})", mu_path, dim, whitened_tau);
+                    eprintln!("🧬 [Island Memory] Vector satélite μ cargado ({:?}, dim={}) -> Whitening activo (τ*={:.2})", mu_path, dim, whitened_tau);
                     return (whitened_tau, true, Some(mu), false);
                 }
                 Err(e) => {

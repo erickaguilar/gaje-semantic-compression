@@ -115,6 +115,7 @@ impl FlatHeaderV2 {
             4 => crate::io::arch::ModelFamily::Qwen2_5,
             5 => crate::io::arch::ModelFamily::Gemma,
             6 => crate::io::arch::ModelFamily::Qwen3,
+            8 => crate::io::arch::ModelFamily::BitNet,
             _ => crate::io::arch::ModelFamily::Unknown,
         };
 
@@ -150,6 +151,12 @@ impl FlatHeaderV2 {
                 "interleaved".to_string(),
                 "geglu".to_string(),
                 "gemma".to_string(),
+            ),
+            crate::io::arch::ModelFamily::BitNet => (
+                500000.0f32,
+                "split".to_string(),
+                "relu2".to_string(),
+                "llama".to_string(),
             ),
             _ => (
                 10000.0f32,

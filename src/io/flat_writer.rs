@@ -213,6 +213,22 @@ pub fn save_genomic_flat_q(
             &mut tasks,
             &mut current_offset,
         );
+        if let Some(ref attn_sub) = blk.attn_sub_norm {
+            add_raw_f32(
+                &format!("{}attn_sub_norm", p),
+                attn_sub,
+                &mut tasks,
+                &mut current_offset,
+            );
+        }
+        if let Some(ref ffn_sub) = blk.ffn_sub_norm {
+            add_raw_f32(
+                &format!("{}ffn_sub_norm", p),
+                ffn_sub,
+                &mut tasks,
+                &mut current_offset,
+            );
+        }
         if let Some(qkv) = &blk.fused_qkv {
             add_linear(
                 &format!("{}attn_qkv", p),
@@ -355,8 +371,16 @@ pub fn save_genomic_flat_q(
     let total_file_size = (weights_offset + total_weights_len + gtok_bytes.len()) as u64;
 
     // Detectar familia de arquitectura
-    // SmolLM2: 135M (n_embd=576), 360M (n_embd=960). Otros n_embd → Llama/Qwen por tamaño.
-    let arch_family = if config.n_embd == 576 || config.n_embd == 960 {
+    // Prioridad a indicadores explícitos (BitNet/Gemma) antes de heurísticas de n_embd.
+    let name_lower = config.config.name.to_lowercase();
+    let arch_family = if config.config.ffn_act == "relu2"
+        || name_lower.contains("bitnet")
+        || name_lower.contains("b1.58")
+    {
+        8 // BitNet b1.58
+    } else if config.config.ffn_act == "geglu" || name_lower.contains("gemma") {
+        5 // Gemma
+    } else if config.n_embd == 576 || config.n_embd == 960 {
         2 // SmolLM
     } else if config.n_embd == 896
         || config.n_embd == 1536

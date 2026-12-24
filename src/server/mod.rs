@@ -1,5 +1,6 @@
 pub mod api;
 pub mod mcp;
+pub mod openai;
 pub mod static_files;
 pub mod streaming;
 
@@ -20,6 +21,7 @@ pub struct ServerConfig {
     pub initial_model: Option<String>,
     pub chat_only: bool,
     pub gpu_layers: usize,
+    pub api_key: Option<String>,
 }
 
 impl Default for ServerConfig {
@@ -32,6 +34,7 @@ impl Default for ServerConfig {
             initial_model: None,
             chat_only: false,
             gpu_layers: 0,
+            api_key: None,
         }
     }
 }
@@ -216,10 +219,76 @@ pub fn run_server(
                 .unwrap(),
             );
             resp.add_header(
-                Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"Content-Type"[..])
-                    .unwrap(),
+                Header::from_bytes(
+                    &b"Access-Control-Allow-Headers"[..],
+                    &b"Content-Type, Authorization, X-GAJE-Use-Memory"[..],
+                )
+                .unwrap(),
             );
             let _ = request.respond(resp);
+            continue;
+        }
+
+        // Autenticación opcional Bearer (--api-key) para rutas /v1/* y /api/*
+        if (url.starts_with("/v1/") || url.starts_with("/api/"))
+            && !openai::check_bearer_auth(&request, config.api_key.as_deref())
+        {
+            openai::respond_unauthorized(request);
+            continue;
+        }
+
+        // 1.5 Endpoints OpenAI Compatibles (/v1/*)
+        if url == "/v1/models" && method == Method::Get {
+            let active_name = active_model
+                .read()
+                .unwrap()
+                .as_ref()
+                .map(|m| m.name.clone());
+            openai::handle_list_models(request, &config.models_dir, active_name.as_deref());
+            continue;
+        }
+
+        if url == "/v1/chat/completions" && method == Method::Post {
+            let mut guard = active_model.write().unwrap();
+            if let Some(ref mut loaded) = *guard {
+                let _ = openai::handle_chat_completions(request, loaded);
+            } else {
+                let err_json = serde_json::json!({
+                    "error": {
+                        "message": "No model is currently loaded on the GAJE server.",
+                        "type": "server_error",
+                        "code": "model_not_loaded"
+                    }
+                });
+                let mut resp =
+                    Response::from_string(err_json.to_string()).with_status_code(StatusCode(503));
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                let _ = request.respond(resp);
+            }
+            continue;
+        }
+
+        if url == "/v1/embeddings" && method == Method::Post {
+            let guard = active_model.read().unwrap();
+            if let Some(ref loaded) = *guard {
+                let _ = openai::handle_embeddings(request, loaded);
+            } else {
+                let err_json = serde_json::json!({
+                    "error": {
+                        "message": "No model is currently loaded on the GAJE server.",
+                        "type": "server_error",
+                        "code": "model_not_loaded"
+                    }
+                });
+                let mut resp =
+                    Response::from_string(err_json.to_string()).with_status_code(StatusCode(503));
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                let _ = request.respond(resp);
+            }
             continue;
         }
 

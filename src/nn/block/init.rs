@@ -45,6 +45,8 @@ impl RustGenomicBlock {
             fused_gate_up: None,
             mla: None,
             moe: None,
+            attn_sub_norm: None,
+            ffn_sub_norm: None,
         }
     }
 

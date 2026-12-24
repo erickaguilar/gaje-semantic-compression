@@ -369,7 +369,11 @@ impl GGUFLoader {
             }
             2 => crate::compute::math::genomize_f32_core(&f32_data, block_size, anchor_threshold, None),
             1 => {
-                let blocks = crate::compute::quantize::quantize_to_i2_s(&f32_data);
+                let blocks = if matches!(info.tensor_type, GGMLType::I2_S | GGMLType::TQ2_0) {
+                    crate::compute::quantize::transcode_ternary_f32_to_i2_s(&f32_data)
+                } else {
+                    crate::compute::quantize::quantize_to_i2_s(&f32_data)
+                };
                 let ptr = blocks.as_ptr() as *const u8;
                 let len = blocks.len() * std::mem::size_of::<crate::io::header::I2SBlock>();
                 let dna_bytes = unsafe { std::slice::from_raw_parts(ptr, len).to_vec() };

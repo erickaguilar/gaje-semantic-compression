@@ -1511,6 +1511,7 @@ pub fn calibrate_mu_cmd(
 
     let mut sum_mu = vec![0.0f32; dim];
     let mut count = 0usize;
+    let mut collected_texts: Vec<String> = Vec::new();
 
     for line in reader.lines().flatten() {
         let text = if line.contains("\"text\":") {
@@ -1532,6 +1533,7 @@ pub fn calibrate_mu_cmd(
             for d in 0..dim {
                 sum_mu[d] += v[d];
             }
+            collected_texts.push(clean.to_string());
             count += 1;
             if count >= max_sentences {
                 break;
@@ -1574,8 +1576,23 @@ pub fn calibrate_mu_cmd(
     std::fs::write(&out_path, &bytes)
         .map_err(|e| format!("Error guardando {}: {}", out_path, e))?;
 
+    // Persistir también la tabla IDF multilingüe acompañante (.idf.json)
+    let idf_path = if out_path.ends_with(".mu.bin") {
+        Path::new(&out_path.trim_end_matches(".mu.bin")).with_extension("idf.json")
+    } else {
+        Path::new(&out_path).with_extension("idf.json")
+    };
+    let idf_table = crate::compute::rag::IdfTable::compute_from_corpus(&collected_texts, &tokenizer);
+    idf_table.save_json(&idf_path)?;
+
     println!("💾 Vector satélite guardado exitosamente en: {}", out_path);
     println!("   • Tamaño: {} bytes ({} floats)", bytes.len(), dim);
+    println!(
+        "💾 Tabla IDF multilingüe guardada en: {} ({} tokens, {} términos)",
+        idf_path.display(),
+        idf_table.token_weights.len(),
+        idf_table.term_weights.len()
+    );
     println!("===============================================================================\n");
     Ok(())
 }

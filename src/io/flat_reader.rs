@@ -110,7 +110,7 @@ impl GajeFlatFileReader {
                     }
                     let pages = (len / PAGE) + 1;
                     let checksum = touched.load(Ordering::Relaxed);
-                    println!(
+                    eprintln!(
                         "🔥 [Warm-up mmap] {} páginas ({:.1} GB) precargadas en {:.2}s (checksum interno: {}) — primera inferencia sin penalización de page-faults",
                         pages,
                         len as f32 / 1024.0 / 1024.0 / 1024.0,
@@ -326,7 +326,7 @@ impl GajeFlatFileReader {
 
         // Override using ArchitectureDescriptor if present in binary header
         if let Some(desc) = self.header.architecture_descriptor() {
-            println!("🧬 [ArchitectureDescriptor] Detectada arquitectura {:?} desde la cabecera binaria (.flat)", desc.family);
+            eprintln!("🧬 [ArchitectureDescriptor] Detectada arquitectura {:?} desde la cabecera binaria (.flat)", desc.family);
             config.n_embd = desc.n_embd;
             config.n_head = desc.n_head;
             config.n_head_kv = desc.n_head_kv;
@@ -456,6 +456,14 @@ impl GajeFlatFileReader {
             );
             block.fused_qkv = fused_qkv;
             block.fused_gate_up = fused_gate_up;
+            if let Some(sub_entry) = self.tensor_map.get(&format!("{}attn_sub_norm", p)) {
+                block.attn_sub_norm =
+                    Some(self.get_f32_slice(sub_entry.dna_off, sub_entry.dna_len));
+            }
+            if let Some(sub_entry) = self.tensor_map.get(&format!("{}ffn_sub_norm", p)) {
+                block.ffn_sub_norm =
+                    Some(self.get_f32_slice(sub_entry.dna_off, sub_entry.dna_len));
+            }
             blocks.push(block);
         }
 
@@ -481,7 +489,7 @@ pub fn load_genomic_auto(path: &str) -> std::io::Result<GenomicLLM> {
         use std::io::Read;
         let mut magic = [0u8; 4];
         if f.read_exact(&mut magic).is_ok() && &magic == b"GAJE" {
-            println!("⚡ [Zero-Copy Mmap] Detectado formato binario unificado .gaje. Carga mmap instantánea...");
+            eprintln!("⚡ [Zero-Copy Mmap] Detectado formato binario unificado .gaje. Carga mmap instantánea...");
             let reader = GajeFlatFileReader::open(path)?;
             return reader.load_genomic();
         }

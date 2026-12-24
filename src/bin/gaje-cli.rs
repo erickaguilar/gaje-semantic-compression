@@ -184,6 +184,10 @@ struct McpArgs {
     /// URL base del servidor HTTP de GAJE Helix (por defecto: http://127.0.0.1:8080)
     #[arg(long, default_value = "http://127.0.0.1:8080")]
     server_url: String,
+
+    /// Ruta a un modelo .gaje para ejecutar MCP en modo autónomo embebido (sin gaje-cli serve)
+    #[arg(short, long)]
+    model: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -240,6 +244,10 @@ struct ChatArgs {
     /// Capas a descargar en GPU (Vulkan/WGPU)
     #[arg(long, default_value_t = 0)]
     gpu_layers: usize,
+
+    /// Token Bearer opcional para proteger rutas /v1/* y /api/* (Authorization: Bearer <token>)
+    #[arg(long)]
+    api_key: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -271,6 +279,10 @@ struct ServeArgs {
     /// Capas a descargar en GPU (Vulkan/WGPU)
     #[arg(long, default_value_t = 0)]
     gpu_layers: usize,
+
+    /// Token Bearer opcional para proteger rutas /v1/* y /api/* (Authorization: Bearer <token>)
+    #[arg(long)]
+    api_key: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -381,6 +393,10 @@ struct BenchArgs {
     /// Capas a descargar en GPU (Vulkan/WGPU)
     #[arg(long, default_value_t = 0)]
     gpu_layers: usize,
+
+    /// Token Bearer opcional para proteger rutas /v1/* y /api/* (Authorization: Bearer <token>)
+    #[arg(long)]
+    api_key: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -745,12 +761,16 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 initial_model: serve_args.model,
                 chat_only: serve_args.chat_only,
                 gpu_layers: serve_args.gpu_layers.max(cli.gpu_layers),
+                api_key: serve_args.api_key,
             };
             _impl::server::run_server(config, running)?;
             Ok(())
         }
         Some(Commands::Mcp(mcp_args)) => {
-            _impl::server::mcp::run_mcp_server(&mcp_args.server_url)?;
+            _impl::server::mcp::run_mcp_server_with_options(
+                &mcp_args.server_url,
+                mcp_args.model.as_deref(),
+            )?;
             Ok(())
         }
         Some(Commands::Chat(chat_args)) => {

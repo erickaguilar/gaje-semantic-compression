@@ -157,11 +157,21 @@ impl GGUFLoader {
             .get_metadata_string("general.name")
             .unwrap_or_else(|| "GGUF-Model".to_string());
         let is_smollm2 = name.to_lowercase().contains("smollm2");
-        let actual_rope_base = rope_base; // Usamos el valor real del GGUF (100k)
-        let rope_style = if arch == "qwen2" || arch == "llama" {
+        let is_bitnet = arch.to_lowercase().contains("bitnet")
+            || name.to_lowercase().contains("bitnet")
+            || name.to_lowercase().contains("b1.58");
+        let actual_rope_base = rope_base; // Usamos el valor real del GGUF
+        let rope_style = if arch == "qwen2" || arch == "llama" || is_bitnet {
             "split".to_string()
         } else {
             "interleaved".to_string()
+        };
+        let ffn_act = if is_bitnet {
+            "relu2".to_string()
+        } else if arch.to_lowercase().contains("gemma") {
+            "geglu".to_string()
+        } else {
+            "swiglu".to_string()
         };
 
         Ok(ModelConfig {
@@ -170,13 +180,13 @@ impl GGUFLoader {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 tokenizer_id: "tokenizer".to_string(),
                 rope_base: actual_rope_base,
-                ffn_act: "swiglu".to_string(),
+                ffn_act,
                 use_genomic_norm: false,
                 rope_style,
                 anchor_threshold: 0.1,
                 ffn_anchor_threshold: 0.1,
                 rna_threshold: 0.5,
-                unpermute_weights: arch == "llama", // Solo Llama requiere unpermute; Qwen2 ya usa split directo
+                unpermute_weights: arch == "llama" && !is_bitnet, // Solo Llama requiere unpermute; Qwen2/BitNet usan split directo
                 apply_smollm_rope_patch: is_smollm2,
                 tie_word_embeddings: false,
                 dni: default_dni(),

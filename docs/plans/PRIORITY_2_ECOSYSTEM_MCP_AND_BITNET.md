@@ -1,9 +1,16 @@
 # Prioridad 2 — Ecosistema OpenAI/MCP, RAG Multilingüe y Certificación BitNet b1.58 Nativo
 
-**Estado:** Planificado (Post-sync `v1.7.4-alpha`, base `f8d16da`)  
+**Estado:** Implementado y Verificado Localmente (Post-Prioridad 1 `c3bd0e1`; pendiente solo benchmark externo con el GGUF `microsoft/BitNet-b1.58-2B-4T` cuando se descargue en red abierta)  
 **Prioridad:** P1 — Diferenciación de producto e interoperabilidad con el ecosistema de agentes  
 **Prerrequisito:** Prioridad 1 (al menos paridad `Q4_0` y catálogo saneado en curso)  
 **Objetivo:** Convertir a `gaje-cli` en un nodo edge plug-and-play compatible con clientes OpenAI y agentes MCP de memoria completa, superar las limitaciones léxicas del extractor RAG actual y certificar el soporte **BitNet b1.58 (`I2_S`)** sobre pesos entrenados nativamente en 1.58 bits.
+
+> **Resumen de Implementación y Pruebas Verificadas (0 warnings):**
+> - **Capa OpenAI (`src/server/openai.rs`, `tests/test_openai_compat.rs`):** `GET /v1/models`, `POST /v1/chat/completions` (streaming SSE `chat.completion.chunk` + `[DONE]` y no-streaming con `usage`, `stop`, `X-GAJE-Use-Memory` / `gaje_memory` + `X-GAJE-Memory-Status`), `POST /v1/embeddings` (batch con whitening `.mu.bin` y normalización $\ell_2$) y autenticación opcional `--api-key` (`Authorization: Bearer`, `401`/`200` verificados).
+> - **Estación de Memoria MCP Completa (`src/server/mcp.rs`, `tests/test_mcp_server.rs`):** 6 herramientas (`gmem_query`, `gmem_store`, `gmem_list`, `gmem_delete`, `gmem_consolidate`, `gmem_stats`), recursos (`gmem://status`, `gmem://niches/{niche}`) y modo autónomo embebido `gaje-cli mcp --model <ruta.gaje>` con `stdout` 100% limpio para JSON-RPC 2.0 (8/8 tests pasando).
+> - **RAG Multilingüe Híbrido (`src/compute/rag.rs`, `src/compute/island.rs`, `src/cli/tools.rs`):** Trait `TextEmbedder` + `InputEmbeddingMeanPool`, tabla `IdfTable` multilingüe exportada automáticamente en `calibrate-mu` (`.idf.json`), índice compacto `Bm25Index` + `rrf_fuse` y `IslandOrchestrator::retrieve_context_hybrid`.
+> - **Arquitectura BitNet b1.58 Nativa (`src/compute/kernels/activation.rs`, `src/nn/block/`, `src/io/arch.rs`, `src/io/header/flat.rs`, `src/io/flat_writer.rs`, `src/io/flat_reader.rs`, `src/compute/quantize/genomize.rs`, `tests/test_bitnet_arch.rs`):** `relu2_glu`, `SubLN` (`attn_sub_norm` y `ffn_sub_norm`) con round-trip `.gaje` v2, `ModelFamily::BitNet = 8` y transcodificación ternaria exacta `transcode_ternary_f32_to_i2_s` sin distorsión de escala por ceros (2/2 tests pasando).
+> - **Pendiente externo:** Descargar `microsoft/BitNet-b1.58-2B-4T` GGUF en red abierta para exportar y generar el reporte `docs/reports/BITNET_B158_2B_CERTIFICATION.md`.
 
 ---
 

@@ -53,6 +53,7 @@ fn test_mcp_initialize() {
     assert_eq!(result["protocolVersion"], "2024-11-05");
     assert_eq!(result["serverInfo"]["name"], "gaje-mcp");
     assert_eq!(result["capabilities"]["tools"], serde_json::json!({}));
+    assert_eq!(result["capabilities"]["resources"], serde_json::json!({}));
 }
 
 #[test]
@@ -67,7 +68,7 @@ fn test_mcp_tools_list() {
     let tools = resp["result"]["tools"]
         .as_array()
         .expect("tools debe ser un array");
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), 6);
 
     let tool_names: Vec<&str> = tools
         .iter()
@@ -76,6 +77,10 @@ fn test_mcp_tools_list() {
 
     assert!(tool_names.contains(&"gmem_query"));
     assert!(tool_names.contains(&"gmem_store"));
+    assert!(tool_names.contains(&"gmem_list"));
+    assert!(tool_names.contains(&"gmem_delete"));
+    assert!(tool_names.contains(&"gmem_consolidate"));
+    assert!(tool_names.contains(&"gmem_stats"));
 
     // Verificar que los nichos son los tres canónicos: episodic, documental, conversational
     let query_tool = tools.iter().find(|t| t["name"] == "gmem_query").unwrap();
@@ -84,6 +89,121 @@ fn test_mcp_tools_list() {
         .unwrap();
     let niche_strs: Vec<&str> = niches.iter().map(|n| n.as_str().unwrap()).collect();
     assert_eq!(niche_strs, vec!["episodic", "documental", "conversational"]);
+}
+
+#[test]
+fn test_mcp_resources_list_and_templates() {
+    let payload = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"resources/list\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"resources/templates/list\"}\n"
+    );
+    let responses = send_mcp_payload(payload);
+    assert_eq!(responses.len(), 2);
+
+    let resources = responses[0]["result"]["resources"].as_array().unwrap();
+    let uris: Vec<&str> = resources
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    assert!(uris.contains(&"gmem://status"));
+    assert!(uris.contains(&"gmem://niches/documental"));
+
+    let templates = responses[1]["result"]["resourceTemplates"].as_array().unwrap();
+    assert_eq!(templates[0]["uriTemplate"], "gmem://niches/{niche}");
+}
+
+#[test]
+fn test_mcp_embedded_standalone_full_crud() {
+    let model_path = "models/production/smollm2_135m_from_q4.gaje";
+    if !std::path::Path::new(model_path).exists() {
+        eprintln!("SKIP test_mcp_embedded_standalone_full_crud: falta {}", model_path);
+        return;
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sentinel = format!("GAJE_MCP_EMBEDDED_SENTINEL_{}: AVX2 RoPE 100°C", nonce);
+    let payload = format!(
+        concat!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{}}}}\n",
+            "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{{\"name\":\"gmem_store\",\"arguments\":{{\"text\":\"{s}\",\"niche\":\"documental\"}}}}}}\n",
+            "{{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{{\"name\":\"gmem_list\",\"arguments\":{{\"niche\":\"documental\",\"limit\":20}}}}}}\n",
+            "{{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{{\"name\":\"gmem_query\",\"arguments\":{{\"query\":\"{s}\",\"top_k\":3,\"niche\":\"documental\"}}}}}}\n",
+            "{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{{\"name\":\"gmem_stats\",\"arguments\":{{}}}}}}\n",
+            "{{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"resources/read\",\"params\":{{\"uri\":\"gmem://status\"}}}}\n",
+            "{{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{{\"name\":\"gmem_consolidate\",\"arguments\":{{\"dedup_threshold\":0.99}}}}}}\n"
+        ),
+        s = sentinel
+    );
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gaje-cli"))
+        .args(["mcp", "--model", model_path])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("Fallo al ejecutar gaje-cli mcp --model");
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        stdin.write_all(payload.as_bytes()).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let stdout_str = String::from_utf8_lossy(&output.stdout);
+    let responses: Vec<Value> = stdout_str
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 7);
+
+    // Extraer ID almacenado para limpieza con gmem_delete
+    let store_text = responses[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(store_text.contains("almacenado exitosamente"));
+    let stored_id: u64 = store_text
+        .lines()
+        .find_map(|l| l.strip_prefix("ID: ").and_then(|v| v.trim().parse().ok()))
+        .expect("ID almacenado no encontrado");
+
+    let list_text = responses[2]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(list_text.contains("GAJE_MCP_EMBEDDED_SENTINEL"));
+
+    let query_text = responses[3]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(query_text.contains("GAJE_MCP_EMBEDDED_SENTINEL"));
+
+    let stats_text = responses[4]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(stats_text.contains("\"mode\": \"embedded\""));
+
+    let status_res = responses[5]["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(status_res.contains("smollm2_135m_from_q4.gaje"));
+
+    let cons_text = responses[6]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(cons_text.contains("\"status\": \"consolidated\""));
+
+    // Eliminar el recuerdo sentinel para dejar el disco limpio
+    let del_payload = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{{\"name\":\"gmem_delete\",\"arguments\":{{\"id\":{},\"niche\":\"documental\"}}}}}}\n",
+        stored_id
+    );
+    let mut del_child = Command::new(env!("CARGO_BIN_EXE_gaje-cli"))
+        .args(["mcp", "--model", model_path])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    del_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(del_payload.as_bytes())
+        .unwrap();
+    let del_out = del_child.wait_with_output().unwrap();
+    let del_resp: Value =
+        serde_json::from_str(String::from_utf8_lossy(&del_out.stdout).trim()).unwrap();
+    assert_eq!(del_resp["result"]["isError"], false);
 }
 
 #[test]
