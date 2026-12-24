@@ -486,4 +486,33 @@ mod tests {
         assert!((out_i2s[96] - 0.75).abs() < 1e-6);
         assert!((out_i2s[1] - 0.0).abs() < 1e-6);
     }
+
+    #[test]
+    fn test_dequantize_q6_k_reference() {
+        // Bloque Q6_K de 256 elementos (210 bytes): ql[128], qh[64], scales[16], d: f16
+        let mut q6_k = [0u8; 210];
+        // d = 0.5
+        q6_k[208..210].copy_from_slice(&half::f16::from_f32(0.5).to_le_bytes());
+        // half 0, l = 0 => is_ = 0: sc0=scales[0]=2, sc2=scales[2]=-3, sc4=scales[4]=4, sc6=scales[6]=1
+        q6_k[192 + 0] = 2u8;
+        q6_k[192 + 2] = (-3i8) as u8;
+        q6_k[192 + 4] = 4u8;
+        q6_k[192 + 6] = 1u8;
+        // ql[0]: q1_lo = 5 (low nibble), q3_lo = 9 (high nibble)
+        q6_k[0] = (9 << 4) | 5;
+        // ql[32]: q2_lo = 12 (low nibble), q4_lo = 1 (high nibble)
+        q6_k[32] = (1 << 4) | 12;
+        // qh[0]: bits [1:0]=2 -> q1=37 (+5), bits [3:2]=1 -> q2=28 (-4), bits [5:4]=3 -> q3=57 (+25), bits [7:6]=2 -> q4=33 (+1)
+        q6_k[128] = (2 << 6) | (3 << 4) | (1 << 2) | 2;
+
+        let out = dequantize_q6_k_core(&q6_k, 1, 256);
+        // idx 0:  0.5 * 2  * (37 - 32) = 5.0
+        // idx 32: 0.5 * -3 * (28 - 32) = 6.0
+        // idx 64: 0.5 * 4  * (57 - 32) = 50.0
+        // idx 96: 0.5 * 1  * (33 - 32) = 0.5
+        assert!((out[0] - 5.0).abs() < 1e-4, "q6_k[0]={}", out[0]);
+        assert!((out[32] - 6.0).abs() < 1e-4, "q6_k[32]={}", out[32]);
+        assert!((out[64] - 50.0).abs() < 1e-4, "q6_k[64]={}", out[64]);
+        assert!((out[96] - 0.5).abs() < 1e-4, "q6_k[96]={}", out[96]);
+    }
 }

@@ -1,9 +1,17 @@
 # Prioridad 1 — Fidelidad Numérica, Paridad de Inferencia y Onboarding Sin Fricción
 
-**Estado:** Planificado (Post-sync `v1.7.4-alpha`, base `f8d16da`)  
+**Estado:** Implementado y Verificado Empíricamente (Post-sync `v1.7.4-alpha`, pendiente solo publicación/subida de nuevos `.gaje` a Hugging Face y validación remota `200 OK` en red abierta)  
 **Prioridad:** P0 — Bloqueador de confianza semántica y adopción inicial  
 **Prerrequisito:** Planes 1–4 completados y sincronizados en `develop` / `main`  
 **Objetivo:** Erradicar discrepancias numéricas y de coherencia en modelos `Q4_0` exportados desde GGUF, investigar a nivel de logits la frontera de deriva morfológica ($N \ge 40$ tokens), y garantizar que cualquier usuario nuevo pueda descargar, auditar y chatear con un modelo certificado al primer comando sin errores `404` ni salidas colapsadas.
+
+> **Resumen de Certificación Local (Pixel 9 `aarch64-android`):**
+> - **Exportación sin doble cuantización (`export-flat --report`):** `SmolLM2-135M-Instruct-Q4_0.gguf` → `smollm2_135m_from_q4.gaje` obtuvo **`RMSE = 0.000000` y `CosSim = 1.000000`** en las 8 categorías de tensores (`attn_q/k/v/o`, `ffn_gate/up` en `Q4_0`, `ffn_down` en `Q4_1`, `token_embd` en `Q8_0`).
+> - **Paridad factual corregida:** `smollm2_135m_from_q4.gaje` ahora responde `"At sea level, water boils at 100 degrees Celsius."` (`benchmark --suite factual`, `temp=0.0`) y `"100°C (212°F)"` (`temp=0.2`), erradicando la confusión previa `"212°C"`/`"180°C"`.
+> - **Diagnóstico forense (`gaje-cli debug-logits`) y `tests/test_logit_parity.rs`:** `CosSim = 0.985561` y `Top-5 Overlap = 5/5` entre `smollm2_135m.gaje` (`Q8_0 → Q4_0`) y `smollm2_135m_from_q4.gaje` (`Q4_0 → Q4_0` exacto), con `0 NaN / 0 Inf`.
+> - **Batería factual bilingüe y PPL real:** `gaje-cli benchmark --suite factual` (`5/5` en sanity checks en `SmolLM2-135M`, `14/20` global por límite de capacidad de 135M) y reemplazo del stub `1.60` por Perplejidad real en ventana deslizante.
+> - **Catálogo y Descargador:** `OFFICIAL_CATALOG` unificado a `.gaje`, `gaje-cli models verify-catalog`, verificación `SHA-256` nativa sin dependencias, reanudación HTTP `Range` y `examples/ui/web_ui/static/js/config.js` actualizado con `defaultModel: 'smollm2_135m.gaje'`.
+> - **Pendientes externos de cierre:** (1) Subir los `.gaje` re-exportados a `eaguilar/gaje-models` y validar `200 OK` en red sin bloqueo TLS; (2) Re-validar deriva morfológica ($N=72/170$) cuando el archivo `Qwen2.5-1.5B` esté disponible en disco.
 
 ---
 

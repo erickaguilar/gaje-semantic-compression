@@ -4,6 +4,69 @@ use rayon::prelude::*;
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
+/// Precalcula tablas `(sin, cos)` de RoPE en `f64` (alta precisión para `rope_base` hasta 1M+)
+/// y aplica la rotación (directa o inversa) a `heads` cabezas de dimensión `dim`.
+#[inline]
+fn apply_rope_heads_f64(
+    vec: &mut [f32],
+    heads: usize,
+    dim: usize,
+    pos: usize,
+    rope_base: f32,
+    is_split: bool,
+    inverse: bool,
+) {
+    let half_dim = dim / 2;
+    let base_f64 = rope_base as f64;
+    let pos_f64 = pos as f64;
+    let dim_f64 = dim as f64;
+
+    // Buffer en stack para dimensiones estándar (<= 256 -> half_dim <= 128), sin allocaciones
+    let mut sin_stack = [0.0f32; 128];
+    let mut cos_stack = [0.0f32; 128];
+    let mut sin_heap = Vec::new();
+    let mut cos_heap = Vec::new();
+
+    let (sin_tab, cos_tab): (&mut [f32], &mut [f32]) = if half_dim <= 128 {
+        (&mut sin_stack[..half_dim], &mut cos_stack[..half_dim])
+    } else {
+        sin_heap.resize(half_dim, 0.0);
+        cos_heap.resize(half_dim, 0.0);
+        (&mut sin_heap[..], &mut cos_heap[..])
+    };
+
+    for i in 0..half_dim {
+        let freq = 1.0f64 / base_f64.powf((2.0f64 * i as f64) / dim_f64);
+        let theta = pos_f64 * freq;
+        let (s, c) = theta.sin_cos();
+        sin_tab[i] = if inverse { -(s as f32) } else { s as f32 };
+        cos_tab[i] = c as f32;
+    }
+
+    for h in 0..heads {
+        let h_start = h * dim;
+        if is_split {
+            for i in 0..half_dim {
+                let s = sin_tab[i];
+                let c = cos_tab[i];
+                let v0 = vec[h_start + i];
+                let v1 = vec[h_start + i + half_dim];
+                vec[h_start + i] = v0 * c - v1 * s;
+                vec[h_start + i + half_dim] = v0 * s + v1 * c;
+            }
+        } else {
+            for i in 0..half_dim {
+                let s = sin_tab[i];
+                let c = cos_tab[i];
+                let v0 = vec[h_start + 2 * i];
+                let v1 = vec[h_start + 2 * i + 1];
+                vec[h_start + 2 * i] = v0 * c - v1 * s;
+                vec[h_start + 2 * i + 1] = v0 * s + v1 * c;
+            }
+        }
+    }
+}
+
 /// Núcleo de Atención Genómica (Pure Rust)
 #[cfg_attr(feature = "python", pyclass)]
 #[derive(Clone)]
@@ -70,29 +133,16 @@ impl GenomicAttention {
             v_buf.resize(n_head_kv * head_dim, 0.0);
         }
 
-        let apply_rope = |vec: &mut [f32], heads: usize| {
-            for h in 0..heads {
-                let h_start = h * head_dim;
-                for i in 0..(head_dim / 2) {
-                    let freq = 1.0 / (rope_base.powf((2.0 * i as f32) / head_dim as f32));
-                    let theta = pos as f32 * freq;
-                    let (sin, cos) = theta.sin_cos();
-                    if is_split {
-                        let v0 = vec[h_start + i];
-                        let v1 = vec[h_start + i + head_dim / 2];
-                        vec[h_start + i] = v0 * cos - v1 * sin;
-                        vec[h_start + i + head_dim / 2] = v0 * sin + v1 * cos;
-                    } else {
-                        let v0 = vec[h_start + 2 * i];
-                        let v1 = vec[h_start + 2 * i + 1];
-                        vec[h_start + 2 * i] = v0 * cos - v1 * sin;
-                        vec[h_start + 2 * i + 1] = v0 * sin + v1 * cos;
-                    }
-                }
-            }
-        };
-        apply_rope(&mut q_rope, n_head);
-        apply_rope(&mut k_rope, n_head_kv);
+        apply_rope_heads_f64(&mut q_rope, n_head, head_dim, pos, rope_base, is_split, false);
+        apply_rope_heads_f64(
+            &mut k_rope,
+            n_head_kv,
+            head_dim,
+            pos,
+            rope_base,
+            is_split,
+            false,
+        );
         self.k_cache.push(k_rope);
         self.v_cache.push(v_buf);
         let seq_len = self.k_cache.len();
@@ -164,29 +214,25 @@ impl GenomicAttention {
         let scale = 1.0 / (head_dim as f32).sqrt();
 
         let (mut q_rope, mut k_rope) = (q, k);
-        let apply_rope = |vec: &mut [f32], heads: usize, theta: f32| {
-            for h in 0..heads {
-                let h_start = h * head_dim;
-                for i in 0..(head_dim / 2) {
-                    let freq = 1.0 / (self.rope_base.powf((2.0 * i as f32) / head_dim as f32));
-                    let t = theta * freq;
-                    let (sin, cos) = t.sin_cos();
-                    if self.rope_style == "split" {
-                        let a = vec[h_start + i];
-                        let b = vec[h_start + i + head_dim / 2];
-                        vec[h_start + i] = a * cos - b * sin;
-                        vec[h_start + i + head_dim / 2] = a * sin + b * cos;
-                    } else {
-                        let a = vec[h_start + 2 * i];
-                        let b = vec[h_start + 2 * i + 1];
-                        vec[h_start + 2 * i] = a * cos - b * sin;
-                        vec[h_start + 2 * i + 1] = a * sin + b * cos;
-                    }
-                }
-            }
-        };
-        apply_rope(&mut q_rope, n_head, pos as f32);
-        apply_rope(&mut k_rope, n_head_kv, pos as f32);
+        let is_split = self.rope_style == "split";
+        apply_rope_heads_f64(
+            &mut q_rope,
+            n_head,
+            head_dim,
+            pos,
+            self.rope_base,
+            is_split,
+            false,
+        );
+        apply_rope_heads_f64(
+            &mut k_rope,
+            n_head_kv,
+            head_dim,
+            pos,
+            self.rope_base,
+            is_split,
+            false,
+        );
         self.k_cache.push(k_rope);
         self.v_cache.push(v);
         let seq_len = self.k_cache.len();
@@ -295,28 +341,16 @@ impl GenomicAttention {
         }
 
         // Invertir RoPE sobre d_q (la rotación es ortogonal: rotar por -theta)
-        let inv = |vec: &mut [f32], heads: usize| {
-            for h in 0..heads {
-                let h_start = h * head_dim;
-                for i in 0..(head_dim / 2) {
-                    let freq = 1.0 / (self.rope_base.powf((2.0 * i as f32) / head_dim as f32));
-                    let t = (pos as f32) * freq;
-                    let (sin, cos) = t.sin_cos();
-                    if self.rope_style == "split" {
-                        let a = vec[h_start + i];
-                        let b = vec[h_start + i + head_dim / 2];
-                        vec[h_start + i] = a * cos + b * sin;
-                        vec[h_start + i + head_dim / 2] = -a * sin + b * cos;
-                    } else {
-                        let a = vec[h_start + 2 * i];
-                        let b = vec[h_start + 2 * i + 1];
-                        vec[h_start + 2 * i] = a * cos + b * sin;
-                        vec[h_start + 2 * i + 1] = -a * sin + b * cos;
-                    }
-                }
-            }
-        };
-        inv(&mut d_q, n_head);
+        let is_split = self.rope_style == "split";
+        apply_rope_heads_f64(
+            &mut d_q,
+            n_head,
+            head_dim,
+            pos,
+            self.rope_base,
+            is_split,
+            true,
+        );
         Ok((d_q, d_k, d_v))
     }
 }
@@ -473,44 +507,9 @@ impl MlaAttention {
         let rope_base = self.rope_base;
         let is_split = self.rope_style == "split";
 
-        // Rotar queries rope por cabeza
-        for h in 0..n_head {
-            let h_start = h * rope_dim;
-            for i in 0..(rope_dim / 2) {
-                let freq = 1.0 / (rope_base.powf((2.0 * i as f32) / rope_dim as f32));
-                let theta = pos as f32 * freq;
-                let (sin, cos) = theta.sin_cos();
-                if is_split {
-                    let v0 = q_rope_rot[h_start + i];
-                    let v1 = q_rope_rot[h_start + i + rope_dim / 2];
-                    q_rope_rot[h_start + i] = v0 * cos - v1 * sin;
-                    q_rope_rot[h_start + i + rope_dim / 2] = v0 * sin + v1 * cos;
-                } else {
-                    let v0 = q_rope_rot[h_start + 2 * i];
-                    let v1 = q_rope_rot[h_start + 2 * i + 1];
-                    q_rope_rot[h_start + 2 * i] = v0 * cos - v1 * sin;
-                    q_rope_rot[h_start + 2 * i + 1] = v0 * sin + v1 * cos;
-                }
-            }
-        }
-
-        // Rotar k_rope (compartido entre todas las cabezas)
-        for i in 0..(rope_dim / 2) {
-            let freq = 1.0 / (rope_base.powf((2.0 * i as f32) / rope_dim as f32));
-            let theta = pos as f32 * freq;
-            let (sin, cos) = theta.sin_cos();
-            if is_split {
-                let v0 = k_rope[i];
-                let v1 = k_rope[i + rope_dim / 2];
-                k_rope[i] = v0 * cos - v1 * sin;
-                k_rope[i + rope_dim / 2] = v0 * sin + v1 * cos;
-            } else {
-                let v0 = k_rope[2 * i];
-                let v1 = k_rope[2 * i + 1];
-                k_rope[2 * i] = v0 * cos - v1 * sin;
-                k_rope[2 * i + 1] = v0 * sin + v1 * cos;
-            }
-        }
+        // Rotar queries rope por cabeza y k_rope compartido (precisión f64)
+        apply_rope_heads_f64(&mut q_rope_rot, n_head, rope_dim, pos, rope_base, is_split, false);
+        apply_rope_heads_f64(&mut k_rope, 1, rope_dim, pos, rope_base, is_split, false);
 
         // 2. Guardar en caché latente (zero-copy / mínimo consumo)
         self.kv_latent_cache.push(kv_latent);

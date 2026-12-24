@@ -353,3 +353,79 @@ pub fn inject_all_gtok(search_dir: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Verifica vía HTTP HEAD la disponibilidad del catálogo remoto en Hugging Face.
+pub fn verify_catalog_remote(include_experimental: bool, fail_on_missing: bool) -> Result<(), String> {
+    println!("\n🧬 ====================================================================================================");
+    println!("🌐 GAJE HELIX — Verificación del Catálogo Remoto Oficial (HTTP HEAD)");
+    println!("====================================================================================================\n");
+
+    let results = crate::io::downloader::verify_catalog(include_experimental, 15);
+
+    println!(
+        "{:<10} {:<24} {:<18} {:<13} {:<6} {:<12} {:<12}",
+        "ALIAS", "ARCHIVO", "PERFIL", "ESTADO", "HTTP", "TAMAÑO", "RESULTADO"
+    );
+    println!(
+        "{:-<10} {:-<24} {:-<18} {:-<13} {:-<6} {:-<12} {:-<12}",
+        "", "", "", "", "", "", ""
+    );
+
+    let mut prod_total = 0usize;
+    let mut prod_ok = 0usize;
+    let mut all_ok = 0usize;
+
+    for r in &results {
+        if r.entry.status == "production" {
+            prod_total += 1;
+            if r.available {
+                prod_ok += 1;
+            }
+        }
+        if r.available {
+            all_ok += 1;
+        }
+        let http_str = if r.status_code > 0 {
+            r.status_code.to_string()
+        } else {
+            "ERR".to_string()
+        };
+        let size_str = if r.size_bytes > 0 {
+            format!("{:.1} MB", r.size_bytes as f64 / (1024.0 * 1024.0))
+        } else {
+            "—".to_string()
+        };
+        let res_str = if r.available {
+            "✅ OK".to_string()
+        } else {
+            format!("❌ {}", r.error.as_deref().unwrap_or("NO DISP."))
+        };
+        println!(
+            "{:<10} {:<24} {:<18} {:<13} {:<6} {:<12} {}",
+            r.entry.alias,
+            r.entry.filename,
+            r.entry.quant_profile,
+            r.entry.status,
+            http_str,
+            size_str,
+            res_str
+        );
+    }
+
+    println!(
+        "\n📊 Resumen: {}/{} entradas disponibles ({}/{} de producción).",
+        all_ok,
+        results.len(),
+        prod_ok,
+        prod_total
+    );
+
+    if fail_on_missing && prod_ok < prod_total {
+        return Err(format!(
+            "Catálogo de producción incompleto: {}/{} entradas disponibles en Hugging Face.",
+            prod_ok, prod_total
+        ));
+    }
+
+    Ok(())
+}

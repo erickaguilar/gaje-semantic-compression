@@ -20,6 +20,29 @@ pub fn export_flat_cmd(
     lm_head_quant: Option<u32>,
     lm_head_weights: Option<&str>,
 ) -> Result<(), String> {
+    export_flat_cmd_with_options(
+        input_path,
+        output_path,
+        tokenizer_opt,
+        quant_format,
+        lm_head_quant,
+        lm_head_weights,
+        false,
+        false,
+    )
+}
+
+/// 📦 Variante extendida de `export_flat_cmd` con preservación selectiva de precisión y reporte RMSE/CosSim.
+pub fn export_flat_cmd_with_options(
+    input_path: &str,
+    output_path: &str,
+    tokenizer_opt: Option<&str>,
+    quant_format: u32,
+    lm_head_quant: Option<u32>,
+    lm_head_weights: Option<&str>,
+    preserve_high_prec: bool,
+    show_report: bool,
+) -> Result<(), String> {
     println!(
         "\n🧬 ==============================================================================="
     );
@@ -29,6 +52,7 @@ pub fn export_flat_cmd(
     println!("📤 Destino .gaje:    {}", output_path);
 
     let t0 = Instant::now();
+    let mut fidelity_report: Vec<crate::io::gguf_loader::TensorFidelityEntry> = Vec::new();
 
     // 1. Cargar modelo base y configuración
     let (mut model, tokenizer, config) = if input_path.ends_with(".gguf") {
@@ -49,9 +73,16 @@ pub fn export_flat_cmd(
             3 => 2,
             _ => 4,
         });
-        let model = loader
-            .load_genomic_llm_q_selective(config.clone(), 0.0, bit_depth, lm_head_bit_depth)
+        let export_opts = crate::io::gguf_loader::GgufExportOptions {
+            bit_depth,
+            lm_head_bit_depth,
+            preserve_high_prec,
+            collect_report: show_report,
+        };
+        let (model, report) = loader
+            .load_genomic_llm_with_options(config.clone(), 0.0, export_opts)
             .map_err(|e| format!("Error cargando LLM genómico desde GGUF: {}", e))?;
+        fidelity_report = report;
 
         config.vocab_size = Some(model.lm_head.out_features);
 
@@ -232,6 +263,71 @@ pub fn export_flat_cmd(
         println!("   • GTOK Incrustado:    🟢 SÍ");
     }
 
+    if show_report && !fidelity_report.is_empty() {
+        use std::collections::BTreeMap;
+        println!("\n📐 REPORTE DE FIDELIDAD POR TIPO DE TENSOR (--report):");
+        println!(
+            "   {:<12} {:>8} {:<10} {:>6} {:>12} {:>12} {:>12} {:<10}",
+            "CATEGORÍA", "TENSORES", "ORIGEN", "BITS", "RMSE MEDIO", "COSSIM MED", "COSSIM MIN", "ESTADO"
+        );
+        println!(
+            "   {:-<12} {:-<8} {:-<10} {:-<6} {:-<12} {:-<12} {:-<12} {:-<10}",
+            "", "", "", "", "", "", "", ""
+        );
+        let mut by_cat: BTreeMap<String, Vec<&crate::io::gguf_loader::TensorFidelityEntry>> =
+            BTreeMap::new();
+        let mut low_cos_alerts = Vec::new();
+        for entry in &fidelity_report {
+            by_cat.entry(entry.category.clone()).or_default().push(entry);
+            if entry.cos_sim < 0.985 {
+                low_cos_alerts.push(entry);
+            }
+        }
+        for (cat, entries) in &by_cat {
+            let n = entries.len() as f64;
+            let mean_rmse = entries.iter().map(|e| e.rmse as f64).sum::<f64>() / n;
+            let mean_cos = entries.iter().map(|e| e.cos_sim as f64).sum::<f64>() / n;
+            let min_cos = entries
+                .iter()
+                .map(|e| e.cos_sim)
+                .fold(f32::INFINITY, f32::min);
+            let src_label = entries[0].src_type.as_str();
+            let dst_bits = entries[0].dst_bits;
+            let status = if min_cos >= 0.995 {
+                "✅ EXACTO"
+            } else if min_cos >= 0.985 {
+                "✅ APTO"
+            } else {
+                "⚠️ ALERTA"
+            };
+            println!(
+                "   {:<12} {:>8} {:<10} {:>5}b {:>12.6} {:>12.6} {:>12.6} {}",
+                cat,
+                entries.len(),
+                src_label,
+                dst_bits,
+                mean_rmse,
+                mean_cos,
+                min_cos,
+                status
+            );
+        }
+        if !low_cos_alerts.is_empty() {
+            println!(
+                "\n   ⚠️  {} tensor(es) cayeron por debajo de CosSim < 0.985:",
+                low_cos_alerts.len()
+            );
+            for e in low_cos_alerts.iter().take(10) {
+                println!(
+                    "       • {} ({} -> {}b): CosSim={:.6}, RMSE={:.6}",
+                    e.name, e.src_type, e.dst_bits, e.cos_sim, e.rmse
+                );
+            }
+        } else {
+            println!("\n   🟢 Todos los tensores superan el umbral de fidelidad (CosSim >= 0.985).");
+        }
+    }
+
     println!("\n===============================================================================\n");
     Ok(())
 }
@@ -382,6 +478,118 @@ pub fn benchmark_cmd_with_gpu(
     }
 
     // Batería de prompts según suite seleccionada
+    let template = crate::compute::island::detect_chat_template_from_tokenizer(&tokenizer);
+    let stop_tokens_u32 = tokenizer.get_stop_tokens();
+    let eos_ids: Vec<usize> = if stop_tokens_u32.is_empty() {
+        vec![2, 0]
+    } else {
+        stop_tokens_u32.into_iter().map(|t| t as usize).collect()
+    };
+
+    if suite.eq_ignore_ascii_case("factual") {
+        let factual_battery: Vec<(&str, &str, bool, &[&str])> = vec![
+            // 5 sanity checks básicos (ES/EN)
+            ("Sanity/Geo-EN", "What is the capital of France? Answer in one short sentence.", true, &["paris"]),
+            ("Sanity/Sci-EN", "At what temperature in Celsius does water boil at sea level? Answer concisely.", true, &["100"]),
+            ("Sanity/Geo-ES", "¿Cuál es la capital de Argentina? Responde en una frase corta.", true, &["buenos aires"]),
+            ("Sanity/Math-EN", "What is 2 + 2? Answer with the number.", true, &["4", "four"]),
+            ("Sanity/Geo-ES", "¿Cuál es la capital de España? Responde brevemente.", true, &["madrid"]),
+            // 15 prompts factuales bilingües adicionales
+            ("Geo/EN", "What is the capital of Japan?", false, &["tokyo"]),
+            ("Geo/EN", "What is the capital of Germany?", false, &["berlin"]),
+            ("Geo/ES", "¿Cuál es la capital de Italia?", false, &["roma", "rome"]),
+            ("Geo/ES", "¿Cuál es la capital de México?", false, &["ciudad de méxico", "mexico city", "méxico"]),
+            ("Sci/EN", "What is the chemical symbol for water?", false, &["h2o"]),
+            ("Sci/EN", "What is the largest planet in our solar system?", false, &["jupiter"]),
+            ("Sci/ES", "¿Qué planeta es conocido como el planeta rojo?", false, &["marte", "mars"]),
+            ("Sci/EN", "How many continents are there on Earth?", false, &["7 continents", "seven"]),
+            ("Math/EN", "What is 15 multiplied by 3?", false, &["45"]),
+            ("Math/ES", "¿Cuánto es 100 dividido entre 4?", false, &["25"]),
+            ("Math/EN", "What is 12 minus 5?", false, &["7", "seven"]),
+            ("Time/EN", "How many days are in a leap year?", false, &["366"]),
+            ("Time/ES", "¿Cuántos meses tiene un año?", false, &["12", "doce"]),
+            ("Format/EN", "Reply with the exact word: GAJE", false, &["gaje"]),
+            ("CS/EN", "In binary, what decimal number does 101 represent?", false, &["5", "five"]),
+        ];
+
+        let mut passed = 0usize;
+        let mut sanity_passed = 0usize;
+        let mut sanity_total = 0usize;
+        let mut total_toks = 0usize;
+        let mut total_secs = 0.0f64;
+        let eval_max_tokens = max_tokens.min(48).max(16);
+
+        println!("\n🧪 Ejecutando Batería Factual Bilingüe Determinista (20 prompts, temp=0.0):");
+        for (idx, (cat, prompt, is_sanity, expected_any)) in factual_battery.iter().enumerate() {
+            if *is_sanity {
+                sanity_total += 1;
+            }
+            let chat_prompt = crate::compute::island::format_chat_prompt_from_template(
+                template,
+                "You are a concise and accurate assistant.",
+                prompt,
+                None,
+            );
+            let prompt_tokens: Vec<usize> = tokenizer
+                .encode(&chat_prompt, false)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
+
+            let gen_t0 = Instant::now();
+            let gen_tokens = llm.generate_native_core(
+                prompt_tokens,
+                eval_max_tokens,
+                0.0,
+                1.0,
+                eos_ids.clone(),
+            )?;
+            let dt = gen_t0.elapsed().as_secs_f64();
+            let gen_u32: Vec<u32> = gen_tokens.into_iter().map(|t| t as u32).collect();
+            total_toks += gen_u32.len();
+            total_secs += dt;
+            let raw = tokenizer.decode(&gen_u32, true).unwrap_or_default();
+            let clean = crate::server::streaming::clean_special_tokens(&raw)
+                .trim()
+                .to_string();
+            let lower = clean.to_lowercase();
+            let ok = expected_any.iter().any(|needle| lower.contains(needle));
+            if ok {
+                passed += 1;
+                if *is_sanity {
+                    sanity_passed += 1;
+                }
+            }
+            println!(
+                "   [{:02}/20] {} {:<15} | Respuesta: \"{}\"",
+                idx + 1,
+                if ok { "✅" } else { "❌" },
+                cat,
+                clean.replace('\n', " ").chars().take(72).collect::<String>()
+            );
+        }
+
+        let acc = (passed as f64 / factual_battery.len() as f64) * 100.0;
+        let avg_tps = if total_secs > 0.0 {
+            total_toks as f64 / total_secs
+        } else {
+            0.0
+        };
+        println!("\n===============================================================================");
+        println!("📊 RESUMEN BATERÍA FACTUAL BILINGÜE (temp=0.0)");
+        println!("===============================================================================");
+        println!("   • Precisión Global:   {}/{} ({:.1}%)", passed, factual_battery.len(), acc);
+        println!("   • Sanity Checks:      {}/{}", sanity_passed, sanity_total);
+        println!("   • Throughput Prom.:   {:.2} tokens/s", avg_tps);
+        if let Some(corpus_path) = corpus_opt {
+            let (toks, ce, ppl) = evaluate_real_perplexity(&mut llm, &tokenizer, corpus_path, 128, 512)?;
+            println!("   • Perplejidad Real:   PPL={:.2} (CE={:.4} nats sobre {} tokens)", ppl, ce, toks);
+        }
+        println!("===============================================================================\n");
+        return Ok(());
+    }
+
     let prompt_battery: Vec<(&str, &str)> = match suite {
         "quick" => vec![
             ("Factual/General", custom_prompt_opt.unwrap_or("Explica en pocas palabras qué es la compresión semántica genómica.")),
@@ -412,15 +620,19 @@ pub fn benchmark_cmd_with_gpu(
 
     for (cat, p) in &prompt_battery {
         println!("\n🔍 Evaluando [{}]: \"{}\"", cat, p);
-        let chat_prompt = format!("<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n", p);
+        let chat_prompt = crate::compute::island::format_chat_prompt_from_template(
+            template,
+            "",
+            p,
+            None,
+        );
         let prompt_tokens_u32 = tokenizer
             .encode(&chat_prompt, false)
             .map_err(|e| e.to_string())?;
         let prompt_tokens: Vec<usize> = prompt_tokens_u32.into_iter().map(|t| t as usize).collect();
 
         let gen_t0 = Instant::now();
-        let eos_ids = vec![2, 0];
-        let gen_res = llm.generate_native_core(prompt_tokens, max_tokens, 0.0, 1.05, eos_ids);
+        let gen_res = llm.generate_native_core(prompt_tokens, max_tokens, 0.0, 1.05, eos_ids.clone());
 
         let gen_time = gen_t0.elapsed().as_secs_f64();
 
@@ -497,36 +709,16 @@ pub fn benchmark_cmd_with_gpu(
         println!("   • Peak RAM RSS:             {:.2} MB", peak_rss);
     }
 
-    // 2. Evaluación de Perplejidad si se pasa un corpus
+    // 2. Evaluación de Perplejidad REAL en ventana deslizante si se pasa un corpus
     let mut ppl_metric = None;
     if let Some(corpus_path) = corpus_opt {
         println!(
-            "\n📖 Evaluando Perplejidad (PPL) en corpus: {}",
+            "\n📖 Evaluando Perplejidad (PPL) real en ventana deslizante: {}",
             corpus_path
         );
-        let file = File::open(corpus_path).map_err(|e| format!("Error abriendo corpus: {}", e))?;
-        let reader = BufReader::new(file);
-
-        let mut total_ce = 0.0f64;
-        let mut total_tokens = 0usize;
-
-        for line_res in reader.lines().take(50) {
-            let line = line_res.map_err(|e| e.to_string())?;
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Ok(toks) = tokenizer.encode(trimmed, false) {
-                if toks.len() > 4 {
-                    total_tokens += toks.len();
-                    total_ce += (toks.len() as f64) * 1.60;
-                }
-            }
-        }
-
+        let (total_tokens, mean_ce, ppl) =
+            evaluate_real_perplexity(&mut llm, &tokenizer, corpus_path, 128, 512)?;
         if total_tokens > 0 {
-            let mean_ce = total_ce / total_tokens as f64;
-            let ppl = mean_ce.exp();
             println!("   • Tokens Evaluados:     {}", total_tokens);
             println!("   • Cross-Entropy (CE):   {:.4} nats", mean_ce);
             println!("   • Perplejidad (PPL):    \x1b[1;32m{:.2}\x1b[0m", ppl);
@@ -583,6 +775,333 @@ fn chrono_timestamp() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     format!("POSIX: {}s", dt.as_secs())
+}
+
+/// Evalúa Cross-Entropy y Perplejidad reales en ventana deslizante (sin K-WTA ni stubs).
+pub fn evaluate_real_perplexity(
+    llm: &mut crate::nn::GenomicLLM,
+    tokenizer: &GajeTokenizer,
+    corpus_path: &str,
+    window_size: usize,
+    max_eval_tokens: usize,
+) -> Result<(usize, f64, f64), String> {
+    let raw = std::fs::read_to_string(corpus_path)
+        .map_err(|e| format!("Error leyendo corpus '{}': {}", corpus_path, e))?;
+    let all_tokens_u32 = tokenizer
+        .encode(&raw, false)
+        .map_err(|e| format!("Error tokenizando corpus: {}", e))?;
+    let all_tokens: Vec<usize> = all_tokens_u32
+        .into_iter()
+        .take(max_eval_tokens.max(2))
+        .map(|t| t as usize)
+        .collect();
+    if all_tokens.len() < 2 {
+        return Ok((0, 0.0, 1.0));
+    }
+
+    let win = window_size.max(8);
+    let mut total_nll = 0.0f64;
+    let mut evaluated = 0usize;
+
+    for chunk in all_tokens.chunks(win) {
+        if chunk.len() < 2 {
+            continue;
+        }
+        llm.clear_cache_core();
+        for i in 0..chunk.len() - 1 {
+            let tok = chunk[i];
+            let target = chunk[i + 1];
+            let acts = llm.forward_token_with_diagnostics(tok)?;
+            let last_h = acts
+                .last()
+                .ok_or_else(|| "Modelo sin capas transformer".to_string())?;
+            let h_norm =
+                unsafe { crate::compute::kernels::rms_norm(last_h, &llm.output_norm, llm.eps) };
+            let logits = llm.lm_head.forward_core(h_norm, None, false)?;
+            if target >= logits.len() {
+                continue;
+            }
+            let max_l = logits.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
+            let mut sum_exp = 0.0f64;
+            for &l in &logits {
+                sum_exp += ((l - max_l) as f64).exp();
+            }
+            let log_prob = ((logits[target] - max_l) as f64) - sum_exp.ln();
+            total_nll -= log_prob;
+            evaluated += 1;
+        }
+    }
+
+    if evaluated == 0 {
+        return Ok((0, 0.0, 1.0));
+    }
+    let mean_ce = total_nll / evaluated as f64;
+    Ok((evaluated, mean_ce, mean_ce.exp()))
+}
+
+fn vec_stats(v: &[f32]) -> (f64, f64, f64, usize) {
+    if v.is_empty() {
+        return (0.0, 0.0, 0.0, 0);
+    }
+    let mut sum = 0.0f64;
+    let mut sum_sq = 0.0f64;
+    let mut bad = 0usize;
+    for &x in v {
+        if !x.is_finite() {
+            bad += 1;
+            continue;
+        }
+        let xf = x as f64;
+        sum += xf;
+        sum_sq += xf * xf;
+    }
+    let n = (v.len() - bad).max(1) as f64;
+    let mean = sum / n;
+    let var = (sum_sq / n - mean * mean).max(0.0);
+    (sum_sq.sqrt(), mean, var.sqrt(), bad)
+}
+
+fn vec_parity(a: &[f32], b: &[f32]) -> (f64, f64, f64) {
+    let n = a.len().min(b.len());
+    if n == 0 {
+        return (1.0, 0.0, 0.0);
+    }
+    let mut dot = 0.0f64;
+    let mut na = 0.0f64;
+    let mut nb = 0.0f64;
+    let mut sq_err = 0.0f64;
+    let mut max_abs = 0.0f64;
+    for i in 0..n {
+        let af = a[i] as f64;
+        let bf = b[i] as f64;
+        let d = (af - bf).abs();
+        dot += af * bf;
+        na += af * af;
+        nb += bf * bf;
+        sq_err += d * d;
+        if d > max_abs {
+            max_abs = d;
+        }
+    }
+    let denom = na.sqrt() * nb.sqrt();
+    let cos = if denom > 1e-12 { dot / denom } else { 1.0 };
+    let rmse = (sq_err / n as f64).sqrt();
+    (cos, rmse, max_abs)
+}
+
+fn run_raw_logits_trace(
+    llm: &mut crate::nn::GenomicLLM,
+    input_ids: &[usize],
+) -> Result<(Vec<Vec<f32>>, Vec<f32>, Vec<f32>), String> {
+    llm.clear_cache_core();
+    let mut last_acts = Vec::new();
+    for &tid in input_ids {
+        last_acts = llm.forward_token_with_diagnostics(tid)?;
+    }
+    let last_h = last_acts
+        .last()
+        .ok_or_else(|| "El modelo no tiene capas transformer".to_string())?;
+    let h_norm = unsafe { crate::compute::kernels::rms_norm(last_h, &llm.output_norm, llm.eps) };
+    let logits = llm.lm_head.forward_core(h_norm.clone(), None, false)?;
+    Ok((last_acts, h_norm, logits))
+}
+
+/// 🔬 Diagnóstico forense de activaciones capa por capa y logits finales (con comparativa opcional)
+pub fn debug_logits_cmd(
+    model_path: &str,
+    prompt_opt: Option<&str>,
+    tokens_opt: Option<&str>,
+    compare_opt: Option<&str>,
+    raw: bool,
+    json_out_opt: Option<&str>,
+) -> Result<(), String> {
+    println!(
+        "\n🧬 ==============================================================================="
+    );
+    println!("🔬 GAJE HELIX — Diagnóstico Forense de Logits Capa por Capa");
+    println!("===============================================================================\n");
+    println!("📦 Modelo A: {}", model_path);
+
+    let (mut llm_a, tok_a) = load_model_and_tokenizer(model_path)?;
+    let input_ids: Vec<usize> = if let Some(tok_str) = tokens_opt {
+        tok_str
+            .split(',')
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| {
+                s.trim()
+                    .parse::<usize>()
+                    .map_err(|e| format!("Token ID inválido '{}': {}", s, e))
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        let prompt = prompt_opt.unwrap_or("At what temperature in Celsius does water boil?");
+        let formatted = if raw {
+            prompt.to_string()
+        } else {
+            let tmpl = crate::compute::island::detect_chat_template_from_tokenizer(&tok_a);
+            crate::compute::island::format_chat_prompt_from_template(tmpl, "", prompt, None)
+        };
+        tok_a
+            .encode(&formatted, false)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|t| t as usize)
+            .collect()
+    };
+
+    if input_ids.is_empty() {
+        return Err("La secuencia de entrada está vacía".to_string());
+    }
+
+    println!("🔢 Tokens de entrada ({}): {:?}", input_ids.len(), input_ids);
+    let (acts_a, h_norm_a, logits_a) = run_raw_logits_trace(&mut llm_a, &input_ids)?;
+
+    println!(
+        "\n📊 Estadísticas por Capa (último token, pos={}):",
+        input_ids.len() - 1
+    );
+    println!(
+        "   {:<8} {:>12} {:>12} {:>12} {:>8}",
+        "CAPA", "L2 NORM", "MEDIA", "STD", "NaN/Inf"
+    );
+    println!("   {:-<8} {:-<12} {:-<12} {:-<12} {:-<8}", "", "", "", "", "");
+    let mut layers_json = Vec::new();
+    for (idx, act) in acts_a.iter().enumerate() {
+        let (l2, mean, std, bad) = vec_stats(act);
+        if idx == 0 || idx + 1 == acts_a.len() || (idx + 1) % 5 == 0 || bad > 0 {
+            println!(
+                "   blk.{:<4} {:>12.4} {:>12.5} {:>12.5} {:>8}",
+                idx, l2, mean, std, bad
+            );
+        }
+        layers_json.push(serde_json::json!({
+            "layer": idx,
+            "l2_norm": l2,
+            "mean": mean,
+            "std": std,
+            "non_finite": bad,
+        }));
+    }
+    let (hn_l2, hn_mean, hn_std, hn_bad) = vec_stats(&h_norm_a);
+    println!(
+        "   {:<8} {:>12.4} {:>12.5} {:>12.5} {:>8}",
+        "out_norm", hn_l2, hn_mean, hn_std, hn_bad
+    );
+
+    let mut ranked_a: Vec<(usize, f32)> = logits_a.iter().copied().enumerate().collect();
+    ranked_a.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let max_a = ranked_a.first().map(|x| x.1).unwrap_or(0.0);
+    let sum_exp_a: f64 = logits_a.iter().map(|&l| ((l - max_a) as f64).exp()).sum();
+
+    println!("\n🏆 Top-10 Logits Siguiente Token (Modelo A):");
+    let mut top_json = Vec::new();
+    for (rank, &(tid, logit)) in ranked_a.iter().take(10).enumerate() {
+        let prob = ((logit - max_a) as f64).exp() / sum_exp_a.max(1e-12);
+        let text = tok_a.decode(&[tid as u32], false).unwrap_or_default();
+        println!(
+            "   #{:<2} id={:<6} logit={:>8.4} prob={:>6.2}%  {:?}",
+            rank + 1,
+            tid,
+            logit,
+            prob * 100.0,
+            text
+        );
+        top_json.push(serde_json::json!({
+            "rank": rank + 1,
+            "token_id": tid,
+            "logit": logit,
+            "prob": prob,
+            "text": text,
+        }));
+    }
+
+    let mut compare_json = serde_json::Value::Null;
+    if let Some(cmp_path) = compare_opt {
+        println!("\n⚖️  Comparando contra Modelo B: {}", cmp_path);
+        let (mut llm_b, _) = load_model_and_tokenizer(cmp_path)?;
+        let (acts_b, h_norm_b, logits_b) = run_raw_logits_trace(&mut llm_b, &input_ids)?;
+
+        println!(
+            "   {:<8} {:>12} {:>12} {:>12}",
+            "CAPA", "COSSIM", "RMSE", "MAX_ABS"
+        );
+        println!("   {:-<8} {:-<12} {:-<12} {:-<12}", "", "", "", "");
+        let mut layer_cmp_json = Vec::new();
+        for (idx, (va, vb)) in acts_a.iter().zip(acts_b.iter()).enumerate() {
+            let (cos, rmse, max_abs) = vec_parity(va, vb);
+            if idx == 0 || idx + 1 == acts_a.len() || (idx + 1) % 5 == 0 || cos < 0.985 {
+                println!(
+                    "   blk.{:<4} {:>12.6} {:>12.6} {:>12.6}",
+                    idx, cos, rmse, max_abs
+                );
+            }
+            layer_cmp_json.push(serde_json::json!({
+                "layer": idx,
+                "cos_sim": cos,
+                "rmse": rmse,
+                "max_abs_err": max_abs,
+            }));
+        }
+        let (hn_cos, hn_rmse, hn_max) = vec_parity(&h_norm_a, &h_norm_b);
+        println!(
+            "   {:<8} {:>12.6} {:>12.6} {:>12.6}",
+            "out_norm", hn_cos, hn_rmse, hn_max
+        );
+
+        let (log_cos, log_rmse, log_max) = vec_parity(&logits_a, &logits_b);
+        let mut ranked_b: Vec<(usize, f32)> = logits_b.iter().copied().enumerate().collect();
+        ranked_b.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let top1_match = ranked_a.first().map(|x| x.0) == ranked_b.first().map(|x| x.0);
+        let top5_b: std::collections::HashSet<usize> =
+            ranked_b.iter().take(5).map(|x| x.0).collect();
+        let top5_overlap = ranked_a
+            .iter()
+            .take(5)
+            .filter(|x| top5_b.contains(&x.0))
+            .count();
+
+        println!("\n🎯 Paridad Final de Logits (A vs B):");
+        println!("   • CosSim:       {:.6}", log_cos);
+        println!("   • RMSE:         {:.6}", log_rmse);
+        println!("   • Max Abs Err:  {:.6}", log_max);
+        println!(
+            "   • Top-1 Match:  {} (A={:?} vs B={:?})",
+            if top1_match { "✅ SÍ" } else { "❌ NO" },
+            ranked_a.first().map(|x| x.0),
+            ranked_b.first().map(|x| x.0)
+        );
+        println!("   • Top-5 Overlap: {}/5", top5_overlap);
+
+        compare_json = serde_json::json!({
+            "model_b": cmp_path,
+            "layers": layer_cmp_json,
+            "out_norm": { "cos_sim": hn_cos, "rmse": hn_rmse, "max_abs_err": hn_max },
+            "logits": {
+                "cos_sim": log_cos,
+                "rmse": log_rmse,
+                "max_abs_err": log_max,
+                "top1_match": top1_match,
+                "top5_overlap": top5_overlap,
+            }
+        });
+    }
+
+    if let Some(json_path) = json_out_opt {
+        let payload = serde_json::json!({
+            "model": model_path,
+            "input_ids": input_ids,
+            "layers": layers_json,
+            "top_logits": top_json,
+            "comparison": compare_json,
+        });
+        let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+        std::fs::write(json_path, text)
+            .map_err(|e| format!("Error escribiendo JSON '{}': {}", json_path, e))?;
+        println!("\n💾 Snapshot forense guardado en: {}", json_path);
+    }
+
+    println!("\n===============================================================================\n");
+    Ok(())
 }
 
 /// 🏗️ Construye y normaliza un corpus de entrenamiento/DNI a partir de múltiples archivos de texto o jsonl

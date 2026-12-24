@@ -598,10 +598,67 @@ mod tests {
         let cos = dot / (no.sqrt() * nd.sqrt());
         assert!(cos > 0.95, "CosSim I2_S demasiado bajo: {}", cos);
     }
+
+    #[test]
+    fn test_transcode_gguf_q4_0_and_q4_1_lossless() {
+        use crate::compute::quantize::dequantize::{dequantize_q4_0_core, dequantize_q4_1_core};
+
+        // 2 filas × 32 cols = 2 bloques
+        let mut gguf_q4_0 = Vec::new();
+        for blk in 0..2 {
+            let d = f16::from_f32(if blk == 0 { 0.0625 } else { 0.125 });
+            gguf_q4_0.extend_from_slice(&d.to_le_bytes());
+            for j in 0..16u8 {
+                let lo = (j + blk as u8) & 0x0F;
+                let hi = (15 - j) & 0x0F;
+                gguf_q4_0.push(lo | (hi << 4));
+            }
+        }
+        let ref_q4_0 = dequantize_q4_0_core(&gguf_q4_0, 2, 32);
+        let blocks_q4_0 = transcode_gguf_q4_0_to_blocks(&gguf_q4_0, 2, 32);
+        assert_eq!(blocks_q4_0.len(), 2);
+        for i in 0..64 {
+            let got = blocks_q4_0[i / 32].dequantize_weight(i % 32);
+            assert!(
+                (got - ref_q4_0[i]).abs() < 1e-6,
+                "Q4_0 mismatch en {}: ref={} got={}",
+                i,
+                ref_q4_0[i],
+                got
+            );
+        }
+
+        let mut gguf_q4_1 = Vec::new();
+        for blk in 0..2 {
+            let d = f16::from_f32(0.05 * (blk as f32 + 1.0));
+            let m = f16::from_f32(-0.35 * (blk as f32 + 1.0));
+            gguf_q4_1.extend_from_slice(&d.to_le_bytes());
+            gguf_q4_1.extend_from_slice(&m.to_le_bytes());
+            for j in 0..16u8 {
+                let lo = (j * 3 + blk as u8) & 0x0F;
+                let hi = (j * 5 + 1) & 0x0F;
+                gguf_q4_1.push(lo | (hi << 4));
+            }
+        }
+        let ref_q4_1 = dequantize_q4_1_core(&gguf_q4_1, 2, 32);
+        let blocks_q4_1 = transcode_gguf_q4_1_to_blocks(&gguf_q4_1, 2, 32);
+        assert_eq!(blocks_q4_1.len(), 2);
+        for i in 0..64 {
+            let got = blocks_q4_1[i / 32].dequantize_weight(i % 32);
+            assert!(
+                (got - ref_q4_1[i]).abs() < 1e-6,
+                "Q4_1 mismatch en {}: ref={} got={}",
+                i,
+                ref_q4_1[i],
+                got
+            );
+        }
+    }
 }
 
 /// Cuantiza un slice de pesos FP32 directamente a bloques `Q4_0Block` (20 bytes por 32 pesos:
 /// `scale: f16`, `min: f16`, `qs: [u8; 16]`, layout par=nibble bajo / impar=nibble alto).
+/// Cuantiza contra `f16(scale)` y `f16(min)` efectivos para evitar sesgo por redondeo `f32 -> f16`.
 pub fn quantize_to_q4_0(weights: &[f32]) -> Vec<Q4_0Block> {
     weights
         .par_chunks(32)
@@ -625,9 +682,12 @@ pub fn quantize_to_q4_0(weights: &[f32]) -> Vec<Q4_0Block> {
                 }
             }
 
-            let range = max_val - min_val;
-            let scale = if range > 1e-7 { range / 15.0 } else { 0.0 };
-            let inv_scale = if scale > 0.0 { 1.0 / scale } else { 0.0 };
+            let f16_min = f16::from_f32(min_val);
+            let eff_min = f16_min.to_f32();
+            let range = (max_val - eff_min).max(0.0);
+            let f16_scale = f16::from_f32(if range > 1e-7 { range / 15.0 } else { 0.0 });
+            let eff_scale = f16_scale.to_f32();
+            let inv_scale = if eff_scale > 1e-7 { 1.0 / eff_scale } else { 0.0 };
 
             let mut qs = [0u8; 16];
             for k in 0..16 {
@@ -641,18 +701,118 @@ pub fn quantize_to_q4_0(weights: &[f32]) -> Vec<Q4_0Block> {
                 } else {
                     0.0
                 };
-                let q0 = ((w0 - min_val) * inv_scale).round().clamp(0.0, 15.0) as u8;
-                let q1 = ((w1 - min_val) * inv_scale).round().clamp(0.0, 15.0) as u8;
+                let q0 = ((w0 - eff_min) * inv_scale).round().clamp(0.0, 15.0) as u8;
+                let q1 = ((w1 - eff_min) * inv_scale).round().clamp(0.0, 15.0) as u8;
                 qs[k] = (q0 & 0x0F) | ((q1 & 0x0F) << 4);
             }
 
             Q4_0Block {
-                scale: f16::from_f32(scale),
-                min: f16::from_f32(min_val),
+                scale: f16_scale,
+                min: f16_min,
                 qs,
             }
         })
         .collect()
+}
+
+/// Transcodifica bloques GGUF `Q4_0` (18 bytes: `d: f16`, `qs[16]` en layout split-half `(j, j+16)`)
+/// directamente a bloques GAJE `Q4_0Block` (20 bytes: `scale = d`, `min = -8 * d`, `qs[16]` intercalado
+/// `(2k, 2k+1)`) sin pasar por dequantización/recuantización (cero pérdida numérica).
+pub fn transcode_gguf_q4_0_to_blocks(
+    data_u8: &[u8],
+    out_features: usize,
+    in_features: usize,
+) -> Vec<Q4_0Block> {
+    let blocks_per_row = in_features / 32;
+    let total_blocks = out_features * blocks_per_row;
+    let src_block_bytes = 18usize;
+    let mut blocks = vec![
+        Q4_0Block {
+            scale: f16::from_f32(0.0),
+            min: f16::from_f32(0.0),
+            qs: [0u8; 16],
+        };
+        total_blocks
+    ];
+
+    blocks.par_iter_mut().enumerate().for_each(|(blk_idx, dst)| {
+        let offset = blk_idx * src_block_bytes;
+        if offset + src_block_bytes > data_u8.len() {
+            return;
+        }
+        let d = f16::from_le_bytes([data_u8[offset], data_u8[offset + 1]]);
+        let min_f16 = f16::from_f32(-8.0 * d.to_f32());
+        let src_qs = &data_u8[offset + 2..offset + 18];
+
+        let mut vals = [0u8; 32];
+        for j in 0..16 {
+            let b = src_qs[j];
+            vals[j] = b & 0x0F;
+            vals[j + 16] = (b >> 4) & 0x0F;
+        }
+        let mut dst_qs = [0u8; 16];
+        for k in 0..16 {
+            dst_qs[k] = (vals[k * 2] & 0x0F) | ((vals[k * 2 + 1] & 0x0F) << 4);
+        }
+
+        *dst = Q4_0Block {
+            scale: d,
+            min: min_f16,
+            qs: dst_qs,
+        };
+    });
+
+    blocks
+}
+
+/// Transcodifica bloques GGUF `Q4_1` (20 bytes: `d: f16`, `m: f16`, `qs[16]` en layout split-half `(j, j+16)`)
+/// directamente a bloques GAJE `Q4_0Block` (`scale = d`, `min = m`, `qs[16]` intercalado `(2k, 2k+1)`)
+/// con preservación exacta bit-a-bit (cero doble cuantización).
+pub fn transcode_gguf_q4_1_to_blocks(
+    data_u8: &[u8],
+    out_features: usize,
+    in_features: usize,
+) -> Vec<Q4_0Block> {
+    let blocks_per_row = in_features / 32;
+    let total_blocks = out_features * blocks_per_row;
+    let src_block_bytes = 20usize;
+    let mut blocks = vec![
+        Q4_0Block {
+            scale: f16::from_f32(0.0),
+            min: f16::from_f32(0.0),
+            qs: [0u8; 16],
+        };
+        total_blocks
+    ];
+
+    blocks.par_iter_mut().enumerate().for_each(|(blk_idx, dst)| {
+        let offset = blk_idx * src_block_bytes;
+        if offset + src_block_bytes > data_u8.len() {
+            return;
+        }
+        let d = f16::from_le_bytes([data_u8[offset], data_u8[offset + 1]]);
+        let m = f16::from_le_bytes([data_u8[offset + 2], data_u8[offset + 3]]);
+        let src_qs = &data_u8[offset + 4..offset + 20];
+
+        let mut vals = [0u8; 32];
+        for j in 0..16 {
+            let b = src_qs[j];
+            vals[j] = b & 0x0F;
+            vals[j + 16] = (b >> 4) & 0x0F;
+        }
+        let mut dst_qs = [0u8; 16];
+        for k in 0..16 {
+            dst_qs[k] = (vals[k * 2] & 0x0F) | ((vals[k * 2 + 1] & 0x0F) << 4);
+        }
+
+        *dst = Q4_0Block {
+            scale: d,
+            min: m,
+            qs: dst_qs,
+        };
+    });
+
+    blocks
 }
 
 /// Cuantiza un slice de pesos FP32 al formato ternario BitNet b1.58 (`I2SBlock`, 10 bytes por 32 pesos):

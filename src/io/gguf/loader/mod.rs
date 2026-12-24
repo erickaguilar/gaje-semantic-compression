@@ -17,6 +17,8 @@ pub mod load;
 pub mod metadata;
 pub mod tensors;
 
+pub use load::{GgufExportOptions, TensorFidelityEntry};
+
 use crate::io::gguf::GGUFReader;
 
 /// Carga modelos GGUF y los traduce a la representación genómica.

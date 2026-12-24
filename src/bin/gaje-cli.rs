@@ -127,6 +127,37 @@ enum Commands {
     /// Calibra y persiste el vector satélite μ (.mu.bin) para centrado anisotrópico
     #[command(alias = "calibrate_mu", alias = "mu")]
     CalibrateMu(CalibrateMuArgs),
+
+    /// Diagnóstico forense de activaciones capa por capa y paridad de logits
+    #[command(alias = "logits")]
+    DebugLogits(DebugLogitsArgs),
+}
+
+#[derive(Args, Debug)]
+struct DebugLogitsArgs {
+    /// Archivo del modelo principal (.gaje o .flat)
+    #[arg(short, long)]
+    model: String,
+
+    /// Prompt de texto a evaluar (usa plantilla de chat salvo --raw)
+    #[arg(short, long)]
+    prompt: Option<String>,
+
+    /// Lista de token IDs exactos separados por coma (ej. "1,450,7483")
+    #[arg(long)]
+    tokens: Option<String>,
+
+    /// Segundo modelo (.gaje) para comparar activaciones y logits capa por capa
+    #[arg(short, long)]
+    compare: Option<String>,
+
+    /// No aplicar plantilla de chat al prompt
+    #[arg(long, default_value_t = false)]
+    raw: bool,
+
+    /// Exportar snapshot forense a archivo JSON
+    #[arg(long)]
+    json: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -280,6 +311,15 @@ enum ModelsSubcommand {
         #[arg(default_value = "models")]
         dir: String,
     },
+    /// Verifica vía HTTP HEAD la disponibilidad remota del catálogo oficial en Hugging Face
+    VerifyCatalog {
+        /// Incluye también modelos experimentales (Q2_0 Born)
+        #[arg(long, default_value_t = false)]
+        all: bool,
+        /// No devuelve código de salida de error si faltan modelos de producción
+        #[arg(long, default_value_t = false)]
+        no_fail: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -298,6 +338,14 @@ struct PullArgs {
     /// Tamaño mínimo por fragmento en MB
     #[arg(long, default_value_t = 2)]
     min_chunk: u64,
+
+    /// Hash SHA-256 esperado para verificar integridad post-descarga (opcional)
+    #[arg(long)]
+    sha256: Option<String>,
+
+    /// Desactiva reanudación automática HTTP Range sobre archivos .part previos
+    #[arg(long, default_value_t = false)]
+    no_resume: bool,
 }
 
 #[derive(Args, Debug)]
@@ -306,7 +354,7 @@ struct BenchArgs {
     #[arg(short, long)]
     model: Option<String>,
 
-    /// Suite de evaluación: 'quick', 'full', 'harness', 'reasoning'
+    /// Suite de evaluación: 'quick', 'full', 'factual', 'harness', 'reasoning'
     #[arg(long, default_value = "full")]
     suite: String,
 
@@ -359,6 +407,14 @@ struct ExportFlatArgs {
     /// Archivo de pesos sin cuantizar para lm_head (.bin en BF16 o FP32)
     #[arg(long)]
     lm_head_weights: Option<String>,
+
+    /// Imprime reporte de fidelidad (RMSE y CosSim) por tipo de tensor frente al GGUF origen
+    #[arg(long, default_value_t = false)]
+    report: bool,
+
+    /// Preserva en Q8_0 capas sensibles que el GGUF origen mantiene en alta precisión (Q6_K/Q8_0)
+    #[arg(long, default_value_t = false)]
+    preserve_high_prec: bool,
 }
 
 #[derive(Args, Debug)]
@@ -650,13 +706,19 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     models_cmd::inject_all_gtok(Path::new(&dir))?;
                     Ok(())
                 }
+                ModelsSubcommand::VerifyCatalog { all, no_fail } => {
+                    models_cmd::verify_catalog_remote(all, !no_fail)?;
+                    Ok(())
+                }
             }
         }
         Some(Commands::Pull(pull_args)) => {
             let opts = _impl::io::downloader::DownloadOptions {
                 concurrency: pull_args.concurrency,
                 chunk_size_min: pull_args.min_chunk * 1024 * 1024,
-                user_agent: "GAJE-Helix-Engine/1.7.0 (Rust; Native-Downloader)".to_string(),
+                user_agent: "GAJE-Helix-Engine/1.7.4 (Rust; Native-Downloader)".to_string(),
+                expected_sha256: pull_args.sha256,
+                resume: !pull_args.no_resume,
             };
             println!(
                 "⚡ [GAJE CLI] Iniciando descarga nativa acelerada para: {}",
@@ -732,13 +794,15 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             Ok(())
         }
         Some(Commands::ExportFlat(export_args)) => {
-            cli_tools::export_flat_cmd(
+            cli_tools::export_flat_cmd_with_options(
                 &export_args.input,
                 &export_args.output,
                 export_args.tokenizer.as_deref(),
                 export_args.quant_format,
                 export_args.lm_head_quant,
                 export_args.lm_head_weights.as_deref(),
+                export_args.preserve_high_prec,
+                export_args.report,
             )?;
             Ok(())
         }
@@ -761,6 +825,17 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 &cal_args.corpus,
                 cal_args.output.as_deref(),
                 cal_args.max_sentences,
+            )?;
+            Ok(())
+        }
+        Some(Commands::DebugLogits(dbg_args)) => {
+            cli_tools::debug_logits_cmd(
+                &dbg_args.model,
+                dbg_args.prompt.as_deref(),
+                dbg_args.tokens.as_deref(),
+                dbg_args.compare.as_deref(),
+                dbg_args.raw,
+                dbg_args.json.as_deref(),
             )?;
             Ok(())
         }
