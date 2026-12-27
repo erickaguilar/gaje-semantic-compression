@@ -415,6 +415,89 @@ impl GenomicLLM {
         }
     }
 
+    pub fn truncate_cache_core(&mut self, new_len: usize) {
+        for block in &mut self.blocks {
+            block.truncate_cache_core(new_len);
+        }
+    }
+
+    pub fn set_kv_quant(&mut self, mode: crate::nn::attention::KvCacheQuant) {
+        for block in &mut self.blocks {
+            block.attn.set_kv_quant(mode);
+        }
+    }
+
+    pub fn kv_cache_bytes(&self) -> usize {
+        self.blocks.iter().map(|b| b.attn.kv_cache_bytes()).sum()
+    }
+
+    /// Prefill inteligente con *Prefix Caching* (reutiliza el prefijo común más largo `LCP` en KV-Cache)
+    /// y *Batched GEMM* (lotes de 8 tokens) para acelerar drásticamente el TTFT en prompts largos/multi-turno.
+    /// Retorna `(logits_del_ultimo_token, tokens_reutilizados_lcp, tokens_evaluados)`.
+    pub fn prefill_with_prefix_cache(
+        &mut self,
+        prompt_tokens: &[usize],
+    ) -> Result<(Vec<f32>, usize, usize), String> {
+        let n_prompt = prompt_tokens.len();
+        if n_prompt == 0 {
+            return Err("Prompt tokens cannot be empty".to_string());
+        }
+
+        let cached_len = self.blocks.first().map(|b| b.attn.k_cache_len()).unwrap_or(0);
+        let lcp = if let Some(b0) = self.blocks.first() {
+            let max_prefix = n_prompt
+                .saturating_sub(1)
+                .min(cached_len)
+                .min(b0.attn.cached_token_ids.len());
+            let mut matched = 0usize;
+            while matched < max_prefix && b0.attn.cached_token_ids[matched] == prompt_tokens[matched]
+            {
+                matched += 1;
+            }
+            matched
+        } else {
+            0
+        };
+
+        if lcp == 0 {
+            self.clear_cache_core();
+        } else if lcp < cached_len {
+            self.truncate_cache_core(lcp);
+        }
+
+        // Prefill batched para prompt_tokens[lcp .. n_prompt - 1]
+        let batch_slice = &prompt_tokens[lcp..n_prompt - 1];
+        const PREFILL_CHUNK: usize = 8;
+        let mut cur_pos = lcp;
+        for chunk in batch_slice.chunks(PREFILL_CHUNK) {
+            if chunk.len() >= 2 {
+                let mut hs = Vec::with_capacity(chunk.len());
+                for &tid in chunk {
+                    hs.push(self.get_token_embedding(tid)?);
+                }
+                for block in &mut self.blocks {
+                    hs = block.forward_batch(hs, cur_pos)?;
+                }
+            } else {
+                for &tid in chunk {
+                    self.forward_blocks_only(tid)?;
+                }
+            }
+            cur_pos += chunk.len();
+        }
+
+        // Evaluar último token con lm_head para obtener logits del primer token generado
+        let last_logits = self.forward_core(prompt_tokens[n_prompt - 1], false)?;
+
+        // Sincronizar historial de token IDs en bloque 0 para el siguiente turno (Prefix Caching)
+        if let Some(b0) = self.blocks.first_mut() {
+            b0.attn.cached_token_ids.clear();
+            b0.attn.cached_token_ids.extend_from_slice(prompt_tokens);
+        }
+
+        Ok((last_logits, lcp, n_prompt - lcp))
+    }
+
     /// Entrena el cuerpo (último bloque) con el gradiente CE real, además del lm_head.
     /// Propaga d_logits de vuelta: lm_head^T -> output_norm backward -> último bloque.
     pub fn train_sequence_body_core(&mut self, tokens: Vec<usize>, lr: f32) -> Result<f32, String> {
@@ -984,20 +1067,13 @@ impl GenomicLLM {
         repetition_penalty: f32,
         eos_token_ids: Vec<usize>,
     ) -> Result<Vec<usize>, String> {
-        let n_prompt = prompt_tokens.len();
-        if n_prompt == 0 {
+        if prompt_tokens.is_empty() {
             return Err("Prompt tokens cannot be empty".to_string());
         }
 
-        self.clear_cache_core();
-
-        // Procesar tokens del prompt sin evaluar la proyección de vocabulario (lm_head)
-        for i in 0..n_prompt - 1 {
-            self.forward_blocks_only(prompt_tokens[i])?;
-        }
-
-        // Solo evaluar logits de lm_head en el último token del prompt
-        let mut last_logits = self.forward_core(prompt_tokens[n_prompt - 1], false)?;
+        // Prefill optimizado con Prefix Caching (LCP) + Batched GEMM
+        let (mut last_logits, _reused, _evaluated) =
+            self.prefill_with_prefix_cache(&prompt_tokens)?;
 
         let mut generated = Vec::new();
 
@@ -1062,6 +1138,9 @@ impl GenomicLLM {
                 break;
             }
 
+            if let Some(b0) = self.blocks.first_mut() {
+                b0.attn.cached_token_ids.push(next_tok);
+            }
             last_logits = self.forward_core(next_tok, false)?;
         }
 
@@ -1156,6 +1235,9 @@ impl GenomicLLM {
                 break;
             }
 
+            if let Some(b0) = self.blocks.first_mut() {
+                b0.attn.cached_token_ids.push(next_tok);
+            }
             last_logits = self.forward_core(next_tok, false)?;
         }
 

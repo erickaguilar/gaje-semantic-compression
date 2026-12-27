@@ -244,10 +244,6 @@ struct ChatArgs {
     /// Capas a descargar en GPU (Vulkan/WGPU)
     #[arg(long, default_value_t = 0)]
     gpu_layers: usize,
-
-    /// Token Bearer opcional para proteger rutas /v1/* y /api/* (Authorization: Bearer <token>)
-    #[arg(long)]
-    api_key: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -394,9 +390,13 @@ struct BenchArgs {
     #[arg(long, default_value_t = 0)]
     gpu_layers: usize,
 
-    /// Token Bearer opcional para proteger rutas /v1/* y /api/* (Authorization: Bearer <token>)
-    #[arg(long)]
-    api_key: Option<String>,
+    /// Precisión de almacenamiento de KV-Cache: 'f32' (default rápido/exacto), 'q8_0' (3.8x ahorro), 'f16' (2x ahorro)
+    #[arg(long, default_value = "f32")]
+    kv_quant: String,
+
+    /// Desglose de micro-latencias por etapa (prefill, rmsnorm, qkv, attn, o_proj, ffn, lm_head, sampling)
+    #[arg(long, default_value_t = false)]
+    profile: bool,
 }
 
 #[derive(Args, Debug)]
@@ -801,7 +801,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Some(Commands::Benchmark(bench_args)) => {
             let model_path = resolve_default_model(bench_args.model);
             let gpu_layers = bench_args.gpu_layers.max(cli.gpu_layers);
-            cli_tools::benchmark_cmd_with_gpu(
+            cli_tools::benchmark_cmd_extended(
                 &model_path,
                 &bench_args.suite,
                 bench_args.prompt.as_deref(),
@@ -810,6 +810,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 &bench_args.format,
                 bench_args.output.as_deref(),
                 gpu_layers,
+                &bench_args.kv_quant,
+                bench_args.profile,
             )?;
             Ok(())
         }

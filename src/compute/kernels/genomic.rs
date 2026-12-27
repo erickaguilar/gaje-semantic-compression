@@ -344,9 +344,12 @@ pub struct Q8InputBlock {
     pub scale: f32,
     pub sum: f32,
     pub qs: [i8; 32],
+    pub qs_even: [i8; 16],
+    pub qs_odd: [i8; 16],
 }
 
-/// Pre-cuantiza un vector de entrada FP32 en bloques de 32 elementos INT8 una sola vez por proyección.
+/// Pre-cuantiza un vector de entrada FP32 en bloques de 32 elementos INT8 una sola vez por proyección,
+/// pre-deinterleando índices pares/impares para eliminar `vzip` en el bucle interno Q4_0.
 #[inline]
 pub fn quantize_input_q8(input: &[f32]) -> Vec<Q8InputBlock> {
     input
@@ -367,7 +370,19 @@ pub fn quantize_input_q8(input: &[f32]) -> Vec<Q8InputBlock> {
             for (k, &v) in chunk.iter().enumerate() {
                 qs[k] = (v * inv_scale).round().clamp(-127.0, 127.0) as i8;
             }
-            Q8InputBlock { scale, sum, qs }
+            let mut qs_even = [0i8; 16];
+            let mut qs_odd = [0i8; 16];
+            for k in 0..16 {
+                qs_even[k] = qs[k * 2];
+                qs_odd[k] = qs[k * 2 + 1];
+            }
+            Q8InputBlock {
+                scale,
+                sum,
+                qs,
+                qs_even,
+                qs_odd,
+            }
         })
         .collect()
 }
@@ -496,7 +511,8 @@ pub unsafe fn genomic_dot_product_q8_0_neon(
 }
 
 /// # Safety
-/// Kernel ARMv8.2-A `dotprod` (`vdotq_s32`) para bloques Q4_0 con entrada pre-cuantizada INT8.
+/// Kernel ARMv8.2-A `dotprod` (`vdotq_s32`) para bloques Q4_0 sin `vzip` en el bucle interno
+/// (usa `qs_even`/`qs_odd` pre-deinterleados de `Q8InputBlock`).
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "dotprod")]
 pub unsafe fn genomic_dot_product_q4_0_dotprod(
@@ -514,16 +530,13 @@ pub unsafe fn genomic_dot_product_q4_0_dotprod(
         let w_min = { block.min }.to_f32();
 
         let v_qs = vld1q_u8(block.qs.as_ptr());
-        let low = vandq_u8(v_qs, mask_low);
-        let high = vshrq_n_u8(v_qs, 4);
+        let q_even = vreinterpretq_s8_u8(vandq_u8(v_qs, mask_low));
+        let q_odd = vreinterpretq_s8_u8(vshrq_n_u8(v_qs, 4));
 
-        let q_lo = vreinterpretq_s8_u8(vzip1q_u8(low, high));
-        let q_hi = vreinterpretq_s8_u8(vzip2q_u8(low, high));
+        let x_even = vld1q_s8(x_blk.qs_even.as_ptr());
+        let x_odd = vld1q_s8(x_blk.qs_odd.as_ptr());
 
-        let x_lo = vld1q_s8(x_blk.qs.as_ptr());
-        let x_hi = vld1q_s8(x_blk.qs.as_ptr().add(16));
-
-        let dot = vdotq_s32(vdotq_s32(vdupq_n_s32(0), q_lo, x_lo), q_hi, x_hi);
+        let dot = vdotq_s32(vdotq_s32(vdupq_n_s32(0), q_even, x_even), q_odd, x_odd);
         let dot_i32 = vaddvq_s32(dot);
 
         total_sum += (dot_i32 as f32) * (w_scale * x_blk.scale) + w_min * x_blk.sum;
@@ -534,6 +547,82 @@ pub unsafe fn genomic_dot_product_q4_0_dotprod(
     } else {
         total_sum
     }
+}
+
+/// # Safety
+/// Micro-kernel multi-fila (4 filas simultáneas) ARMv8.2-A `dotprod` para Q4_0 sobre `mmap` zero-copy.
+/// Carga `x_even`/`x_odd` una sola vez por cada 4 filas de pesos (4x menos tráfico L1 de activaciones).
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "dotprod")]
+pub unsafe fn genomic_dot_4rows_q4_0_dotprod(
+    row0: &[crate::io::header::Q4_0Block],
+    row1: &[crate::io::header::Q4_0Block],
+    row2: &[crate::io::header::Q4_0Block],
+    row3: &[crate::io::header::Q4_0Block],
+    x_blocks: &[Q8InputBlock],
+    n_blocks: usize,
+) -> [f32; 4] {
+    let mut acc0 = 0.0f32;
+    let mut acc1 = 0.0f32;
+    let mut acc2 = 0.0f32;
+    let mut acc3 = 0.0f32;
+    let mask_low = vdupq_n_u8(0x0F);
+    let zero = vdupq_n_s32(0);
+
+    for j in 0..n_blocks {
+        let x_blk = x_blocks.get_unchecked(j);
+        let x_even = vld1q_s8(x_blk.qs_even.as_ptr());
+        let x_odd = vld1q_s8(x_blk.qs_odd.as_ptr());
+        let x_scale = x_blk.scale;
+        let x_sum = x_blk.sum;
+
+        let b0 = row0.get_unchecked(j);
+        let b1 = row1.get_unchecked(j);
+        let b2 = row2.get_unchecked(j);
+        let b3 = row3.get_unchecked(j);
+
+        let v0 = vld1q_u8(b0.qs.as_ptr());
+        let v1 = vld1q_u8(b1.qs.as_ptr());
+        let v2 = vld1q_u8(b2.qs.as_ptr());
+        let v3 = vld1q_u8(b3.qs.as_ptr());
+
+        let d0 = vdotq_s32(
+            vdotq_s32(zero, vreinterpretq_s8_u8(vandq_u8(v0, mask_low)), x_even),
+            vreinterpretq_s8_u8(vshrq_n_u8(v0, 4)),
+            x_odd,
+        );
+        let d1 = vdotq_s32(
+            vdotq_s32(zero, vreinterpretq_s8_u8(vandq_u8(v1, mask_low)), x_even),
+            vreinterpretq_s8_u8(vshrq_n_u8(v1, 4)),
+            x_odd,
+        );
+        let d2 = vdotq_s32(
+            vdotq_s32(zero, vreinterpretq_s8_u8(vandq_u8(v2, mask_low)), x_even),
+            vreinterpretq_s8_u8(vshrq_n_u8(v2, 4)),
+            x_odd,
+        );
+        let d3 = vdotq_s32(
+            vdotq_s32(zero, vreinterpretq_s8_u8(vandq_u8(v3, mask_low)), x_even),
+            vreinterpretq_s8_u8(vshrq_n_u8(v3, 4)),
+            x_odd,
+        );
+
+        let s0 = { b0.scale }.to_f32();
+        let m0 = { b0.min }.to_f32();
+        let s1 = { b1.scale }.to_f32();
+        let m1 = { b1.min }.to_f32();
+        let s2 = { b2.scale }.to_f32();
+        let m2 = { b2.min }.to_f32();
+        let s3 = { b3.scale }.to_f32();
+        let m3 = { b3.min }.to_f32();
+
+        acc0 += (vaddvq_s32(d0) as f32) * (s0 * x_scale) + m0 * x_sum;
+        acc1 += (vaddvq_s32(d1) as f32) * (s1 * x_scale) + m1 * x_sum;
+        acc2 += (vaddvq_s32(d2) as f32) * (s2 * x_scale) + m2 * x_sum;
+        acc3 += (vaddvq_s32(d3) as f32) * (s3 * x_scale) + m3 * x_sum;
+    }
+
+    [acc0, acc1, acc2, acc3]
 }
 
 /// # Safety
@@ -568,6 +657,189 @@ pub unsafe fn genomic_dot_product_q8_0_dotprod(
     } else {
         total_sum
     }
+}
+
+/// # Safety
+/// Micro-kernel multi-fila (4 filas simultáneas) ARMv8.2-A `dotprod` para Q8_0 (crítico para `lm_head`).
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "dotprod")]
+pub unsafe fn genomic_dot_4rows_q8_0_dotprod(
+    row0: &[crate::io::header::Q8_0Block],
+    row1: &[crate::io::header::Q8_0Block],
+    row2: &[crate::io::header::Q8_0Block],
+    row3: &[crate::io::header::Q8_0Block],
+    x_blocks: &[Q8InputBlock],
+    n_blocks: usize,
+) -> [f32; 4] {
+    let mut acc0 = 0.0f32;
+    let mut acc1 = 0.0f32;
+    let mut acc2 = 0.0f32;
+    let mut acc3 = 0.0f32;
+    let zero = vdupq_n_s32(0);
+
+    for j in 0..n_blocks {
+        let x_blk = x_blocks.get_unchecked(j);
+        let x_lo = vld1q_s8(x_blk.qs.as_ptr());
+        let x_hi = vld1q_s8(x_blk.qs.as_ptr().add(16));
+        let x_scale = x_blk.scale;
+
+        let b0 = row0.get_unchecked(j);
+        let b1 = row1.get_unchecked(j);
+        let b2 = row2.get_unchecked(j);
+        let b3 = row3.get_unchecked(j);
+
+        let d0 = vdotq_s32(
+            vdotq_s32(zero, vld1q_s8(b0.qs.as_ptr()), x_lo),
+            vld1q_s8(b0.qs.as_ptr().add(16)),
+            x_hi,
+        );
+        let d1 = vdotq_s32(
+            vdotq_s32(zero, vld1q_s8(b1.qs.as_ptr()), x_lo),
+            vld1q_s8(b1.qs.as_ptr().add(16)),
+            x_hi,
+        );
+        let d2 = vdotq_s32(
+            vdotq_s32(zero, vld1q_s8(b2.qs.as_ptr()), x_lo),
+            vld1q_s8(b2.qs.as_ptr().add(16)),
+            x_hi,
+        );
+        let d3 = vdotq_s32(
+            vdotq_s32(zero, vld1q_s8(b3.qs.as_ptr()), x_lo),
+            vld1q_s8(b3.qs.as_ptr().add(16)),
+            x_hi,
+        );
+
+        acc0 += (vaddvq_s32(d0) as f32) * ({ b0.scale }.to_f32() * x_scale);
+        acc1 += (vaddvq_s32(d1) as f32) * ({ b1.scale }.to_f32() * x_scale);
+        acc2 += (vaddvq_s32(d2) as f32) * ({ b2.scale }.to_f32() * x_scale);
+        acc3 += (vaddvq_s32(d3) as f32) * ({ b3.scale }.to_f32() * x_scale);
+    }
+
+    [acc0, acc1, acc2, acc3]
+}
+
+/// # Safety
+/// Kernel LUT ARMv8.2-A (`vqtbl1q_s8` + `vdotq_s32`) para BitNet b1.58 (`I2_S`):
+/// decodifica 32 trits por bloque en paralelo vía tabla de búsqueda y acumula en INT8/INT32.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "dotprod")]
+pub unsafe fn genomic_dot_product_i2_s_lut_dotprod(
+    blocks: &[crate::io::header::I2SBlock],
+    x_blocks: &[Q8InputBlock],
+    n_blocks: usize,
+) -> f32 {
+    const IDX_LO: [u8; 16] = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
+    const IDX_HI: [u8; 16] = [4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7];
+    const SHIFTS: [i8; 16] = [0, -2, -4, -6, 0, -2, -4, -6, 0, -2, -4, -6, 0, -2, -4, -6];
+    const TRIT_LUT: [i8; 16] = [-1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    let v_idx_lo = vld1q_u8(IDX_LO.as_ptr());
+    let v_idx_hi = vld1q_u8(IDX_HI.as_ptr());
+    let v_shifts = vld1q_s8(SHIFTS.as_ptr());
+    let v_lut = vld1q_s8(TRIT_LUT.as_ptr());
+    let v_mask3 = vdupq_n_u8(0b11);
+    let zero = vdupq_n_s32(0);
+
+    let mut total_sum = 0.0f32;
+    for j in 0..n_blocks {
+        let block = blocks.get_unchecked(j);
+        let x_blk = x_blocks.get_unchecked(j);
+
+        let raw8 = vcombine_u8(vld1_u8(block.qs.as_ptr()), vdup_n_u8(0));
+        let c_lo = vandq_u8(vshlq_u8(vqtbl1q_u8(raw8, v_idx_lo), v_shifts), v_mask3);
+        let c_hi = vandq_u8(vshlq_u8(vqtbl1q_u8(raw8, v_idx_hi), v_shifts), v_mask3);
+
+        let w_lo = vqtbl1q_s8(v_lut, c_lo);
+        let w_hi = vqtbl1q_s8(v_lut, c_hi);
+
+        let x_lo = vld1q_s8(x_blk.qs.as_ptr());
+        let x_hi = vld1q_s8(x_blk.qs.as_ptr().add(16));
+
+        let dot = vdotq_s32(vdotq_s32(zero, w_lo, x_lo), w_hi, x_hi);
+        total_sum += (vaddvq_s32(dot) as f32) * ({ block.scale }.to_f32() * x_blk.scale);
+    }
+
+    if total_sum.abs() < 1e-6 {
+        0.0
+    } else {
+        total_sum
+    }
+}
+
+/// # Safety
+/// Micro-kernel multi-fila (4 filas simultáneas) LUT NEON + `dotprod` para BitNet b1.58 (`I2_S`).
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "dotprod")]
+pub unsafe fn genomic_dot_4rows_i2_s_lut_dotprod(
+    row0: &[crate::io::header::I2SBlock],
+    row1: &[crate::io::header::I2SBlock],
+    row2: &[crate::io::header::I2SBlock],
+    row3: &[crate::io::header::I2SBlock],
+    x_blocks: &[Q8InputBlock],
+    n_blocks: usize,
+) -> [f32; 4] {
+    const IDX_LO: [u8; 16] = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
+    const IDX_HI: [u8; 16] = [4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7];
+    const SHIFTS: [i8; 16] = [0, -2, -4, -6, 0, -2, -4, -6, 0, -2, -4, -6, 0, -2, -4, -6];
+    const TRIT_LUT: [i8; 16] = [-1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    let v_idx_lo = vld1q_u8(IDX_LO.as_ptr());
+    let v_idx_hi = vld1q_u8(IDX_HI.as_ptr());
+    let v_shifts = vld1q_s8(SHIFTS.as_ptr());
+    let v_lut = vld1q_s8(TRIT_LUT.as_ptr());
+    let v_mask3 = vdupq_n_u8(0b11);
+    let zero = vdupq_n_s32(0);
+    let zero8 = vdup_n_u8(0);
+
+    let mut acc0 = 0.0f32;
+    let mut acc1 = 0.0f32;
+    let mut acc2 = 0.0f32;
+    let mut acc3 = 0.0f32;
+
+    for j in 0..n_blocks {
+        let x_blk = x_blocks.get_unchecked(j);
+        let x_lo = vld1q_s8(x_blk.qs.as_ptr());
+        let x_hi = vld1q_s8(x_blk.qs.as_ptr().add(16));
+        let x_scale = x_blk.scale;
+
+        let b0 = row0.get_unchecked(j);
+        let b1 = row1.get_unchecked(j);
+        let b2 = row2.get_unchecked(j);
+        let b3 = row3.get_unchecked(j);
+
+        let r0 = vcombine_u8(vld1_u8(b0.qs.as_ptr()), zero8);
+        let r1 = vcombine_u8(vld1_u8(b1.qs.as_ptr()), zero8);
+        let r2 = vcombine_u8(vld1_u8(b2.qs.as_ptr()), zero8);
+        let r3 = vcombine_u8(vld1_u8(b3.qs.as_ptr()), zero8);
+
+        let d0 = vdotq_s32(
+            vdotq_s32(zero, vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r0, v_idx_lo), v_shifts), v_mask3)), x_lo),
+            vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r0, v_idx_hi), v_shifts), v_mask3)),
+            x_hi,
+        );
+        let d1 = vdotq_s32(
+            vdotq_s32(zero, vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r1, v_idx_lo), v_shifts), v_mask3)), x_lo),
+            vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r1, v_idx_hi), v_shifts), v_mask3)),
+            x_hi,
+        );
+        let d2 = vdotq_s32(
+            vdotq_s32(zero, vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r2, v_idx_lo), v_shifts), v_mask3)), x_lo),
+            vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r2, v_idx_hi), v_shifts), v_mask3)),
+            x_hi,
+        );
+        let d3 = vdotq_s32(
+            vdotq_s32(zero, vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r3, v_idx_lo), v_shifts), v_mask3)), x_lo),
+            vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r3, v_idx_hi), v_shifts), v_mask3)),
+            x_hi,
+        );
+
+        acc0 += (vaddvq_s32(d0) as f32) * ({ b0.scale }.to_f32() * x_scale);
+        acc1 += (vaddvq_s32(d1) as f32) * ({ b1.scale }.to_f32() * x_scale);
+        acc2 += (vaddvq_s32(d2) as f32) * ({ b2.scale }.to_f32() * x_scale);
+        acc3 += (vaddvq_s32(d3) as f32) * ({ b3.scale }.to_f32() * x_scale);
+    }
+
+    [acc0, acc1, acc2, acc3]
 }
 
 /// # Safety
@@ -1156,6 +1428,22 @@ mod tests {
                 dot_q8,
                 expected_q8
             );
+
+            // Verificar paridad exacta del micro-kernel multi-fila (4 filas simultáneas)
+            let q4_4 = unsafe {
+                genomic_dot_4rows_q4_0_dotprod(
+                    &q4_blocks, &q4_blocks, &q4_blocks, &q4_blocks, &x_q8, 4,
+                )
+            };
+            let q8_4 = unsafe {
+                genomic_dot_4rows_q8_0_dotprod(
+                    &q8_blocks, &q8_blocks, &q8_blocks, &q8_blocks, &x_q8, 4,
+                )
+            };
+            for r in 0..4 {
+                assert!((q4_4[r] - dot_q4).abs() < 1e-5);
+                assert!((q8_4[r] - dot_q8).abs() < 1e-5);
+            }
         }
     }
 
@@ -1194,5 +1482,30 @@ mod tests {
             got_scalar,
             expected
         );
+
+        #[cfg(target_arch = "aarch64")]
+        if std::arch::is_aarch64_feature_detected!("dotprod") {
+            let x_q8 = quantize_input_q8(&input);
+            let got_lut = unsafe { genomic_dot_product_i2_s_lut_dotprod(&i2s_blocks, &x_q8, 4) };
+            let got_lut4 = unsafe {
+                genomic_dot_4rows_i2_s_lut_dotprod(
+                    &i2s_blocks,
+                    &i2s_blocks,
+                    &i2s_blocks,
+                    &i2s_blocks,
+                    &x_q8,
+                    4,
+                )
+            };
+            assert!(
+                (got_lut - expected).abs() < 0.15,
+                "I2_S LUT dotprod mismatch: got={} expected={}",
+                got_lut,
+                expected
+            );
+            for r in 0..4 {
+                assert!((got_lut4[r] - got_lut).abs() < 1e-5);
+            }
+        }
     }
 }

@@ -10,9 +10,13 @@ pub struct DoctorReport {
     pub cpu_topology: String,
     pub simd_avx2: bool,
     pub simd_avx512f: bool,
+    pub simd_avx512vnni: bool,
     pub simd_fma: bool,
     pub simd_sse41: bool,
     pub simd_neon: bool,
+    pub simd_dotprod: bool,
+    pub simd_i8mm: bool,
+    pub thermal: Option<crate::compute::power::ThermalStatus>,
     pub gpu_backend: String,
     pub mmap_speed_gb_s: f64,
     pub os_info: String,
@@ -37,22 +41,60 @@ pub fn run_doctor() -> DoctorReport {
         .num_threads;
 
     #[cfg(target_arch = "x86_64")]
-    let (simd_avx2, simd_avx512f, simd_fma, simd_sse41, simd_neon) = (
+    let (
+        simd_avx2,
+        simd_avx512f,
+        simd_avx512vnni,
+        simd_fma,
+        simd_sse41,
+        simd_neon,
+        simd_dotprod,
+        simd_i8mm,
+    ) = (
         is_x86_feature_detected!("avx2"),
         is_x86_feature_detected!("avx512f"),
+        is_x86_feature_detected!("avx512vnni"),
         is_x86_feature_detected!("fma"),
         is_x86_feature_detected!("sse4.1"),
+        false,
+        false,
         false,
     );
 
     #[cfg(target_arch = "aarch64")]
-    let (simd_avx2, simd_avx512f, simd_fma, simd_sse41, simd_neon) = (
-        false, false, false, false, true, // NEON siempre activo en aarch64
+    let (
+        simd_avx2,
+        simd_avx512f,
+        simd_avx512vnni,
+        simd_fma,
+        simd_sse41,
+        simd_neon,
+        simd_dotprod,
+        simd_i8mm,
+    ) = (
+        false,
+        false,
+        false,
+        false,
+        false,
+        true, // NEON siempre activo en aarch64
+        std::arch::is_aarch64_feature_detected!("dotprod"),
+        std::arch::is_aarch64_feature_detected!("i8mm"),
     );
 
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-    let (simd_avx2, simd_avx512f, simd_fma, simd_sse41, simd_neon) =
-        (false, false, false, false, false);
+    let (
+        simd_avx2,
+        simd_avx512f,
+        simd_avx512vnni,
+        simd_fma,
+        simd_sse41,
+        simd_neon,
+        simd_dotprod,
+        simd_i8mm,
+    ) = (false, false, false, false, false, false, false, false);
+
+    let thermal = crate::compute::power::PowerManager::read_thermal_status();
 
     // Detección de GPU
     let gpu_backend = {
@@ -98,9 +140,13 @@ pub fn run_doctor() -> DoctorReport {
         cpu_topology,
         simd_avx2,
         simd_avx512f,
+        simd_avx512vnni,
         simd_fma,
         simd_sse41,
         simd_neon,
+        simd_dotprod,
+        simd_i8mm,
+        thermal,
         gpu_backend,
         mmap_speed_gb_s,
         os_info,
@@ -165,6 +211,45 @@ pub fn print_doctor_report(report: &DoctorReport) {
             "⚪ N/A (x86_64)"
         }
     );
+    println!(
+        "   • ARM dotprod (SDOT):   {}",
+        if report.simd_dotprod {
+            "🟢 Soportado (Multi-fila Q4_0/Q8_0/I2_S)"
+        } else {
+            "⚪ No disponible"
+        }
+    );
+    println!(
+        "   • ARM i8mm (SMMLA):     {}",
+        if report.simd_i8mm {
+            "🟢 Soportado (ARMv8.6-A Matrix Multiply)"
+        } else {
+            "⚪ No disponible"
+        }
+    );
+    println!(
+        "   • AVX-512 VNNI:         {}",
+        if report.simd_avx512vnni {
+            "🟢 Soportado"
+        } else {
+            "⚪ No disponible"
+        }
+    );
+
+    if let Some(ref th) = report.thermal {
+        println!("\n🌡️  Telemetría Térmica:");
+        println!(
+            "   • Máxima Detectada:     {:.1} °C ({}, {} zonas) — {}",
+            th.max_temp_c,
+            th.hottest_zone,
+            th.zones_read,
+            if th.throttling_risk {
+                "🟡 Riesgo de thermal throttling"
+            } else {
+                "🟢 Normal"
+            }
+        );
+    }
 
     println!("\n🎮 Aceleración por Hardware:");
     println!("   • Backend GPU:          {}", report.gpu_backend);

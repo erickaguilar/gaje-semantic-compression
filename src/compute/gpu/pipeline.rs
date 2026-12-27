@@ -47,6 +47,7 @@ pub struct GemvScratchPool {
 pub struct GpuComputePipelines {
     pub ctx: Arc<GpuContext>,
     pub gemv_f32_pipeline: wgpu::ComputePipeline,
+    pub gemv_q4_0_pipeline: wgpu::ComputePipeline,
     pub swiglu_pipeline: wgpu::ComputePipeline,
     pub rms_norm_pipeline: wgpu::ComputePipeline,
     pub batched_gemv_q2_pipeline: wgpu::ComputePipeline,
@@ -68,6 +69,11 @@ impl GpuComputePipelines {
         let gemv_f32_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("GEMV FP32 WGSL Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/gemv_f32.wgsl").into()),
+        });
+
+        let gemv_q4_0_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("GEMV Q4_0 WGSL Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/gemv_q4_0.wgsl").into()),
         });
 
         let swiglu_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -94,6 +100,15 @@ impl GpuComputePipelines {
             label: Some("GEMV FP32 Pipeline"),
             layout: None,
             module: &gemv_f32_shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let gemv_q4_0_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("GEMV Q4_0 Pipeline"),
+            layout: None,
+            module: &gemv_q4_0_shader,
             entry_point: Some("main"),
             compilation_options: Default::default(),
             cache: None,
@@ -168,6 +183,7 @@ impl GpuComputePipelines {
         Ok(Self {
             ctx,
             gemv_f32_pipeline,
+            gemv_q4_0_pipeline,
             swiglu_pipeline,
             rms_norm_pipeline,
             batched_gemv_q2_pipeline,
@@ -658,6 +674,181 @@ impl GpuComputePipelines {
 
         Ok(result)
     }
+
+    /// Ejecuta GEMV cuantizado Q4_0 directamente sobre bloques `Q4_0Block` (20B) residentes en VRAM.
+    pub fn execute_gemv_q4_0(
+        &self,
+        blocks: &[crate::io::header::Q4_0Block],
+        x: &[f32],
+        rows: usize,
+        cols: usize,
+    ) -> Result<Vec<f32>, String> {
+        if cols % 32 != 0 {
+            return Err("GEMV Q4_0 GPU requiere cols múltiplo de 32".to_string());
+        }
+        let blocks_per_row = cols / 32;
+        if blocks.len() < rows * blocks_per_row {
+            return Err("Buffer Q4_0Block insuficiente para GEMV GPU".to_string());
+        }
+
+        let device = &self.ctx.device;
+        let queue = &self.ctx.queue;
+
+        #[repr(C)]
+        #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+        struct GemvQ4Uniforms {
+            rows: u32,
+            cols: u32,
+            blocks_per_row: u32,
+            _pad: u32,
+        }
+
+        let uniforms = GemvQ4Uniforms {
+            rows: rows as u32,
+            cols: cols as u32,
+            blocks_per_row: blocks_per_row as u32,
+            _pad: 0,
+        };
+
+        let raw_bytes: &[u8] = unsafe {
+            std::slice::from_raw_parts(
+                blocks.as_ptr() as *const u8,
+                rows * blocks_per_row * std::mem::size_of::<crate::io::header::Q4_0Block>(),
+            )
+        };
+        let weights_key = (blocks.as_ptr() as usize) ^ 0x5134_5F30;
+        let weights_buf = {
+            let mut cache = self.gemv_weights_cache.lock().map_err(|e| e.to_string())?;
+            if let Some((buf, r, c)) = cache.get(&weights_key) {
+                if *r == rows && *c == cols {
+                    buf.clone()
+                } else {
+                    let buf = Arc::new(device.create_buffer_init(
+                        &wgpu::util::BufferInitDescriptor {
+                            label: Some("Cached GEMV Q4_0 Weights"),
+                            contents: raw_bytes,
+                            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                        },
+                    ));
+                    cache.insert(weights_key, (buf.clone(), rows, cols));
+                    buf
+                }
+            } else {
+                let buf = Arc::new(device.create_buffer_init(
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("Cached GEMV Q4_0 Weights"),
+                        contents: raw_bytes,
+                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    },
+                ));
+                cache.insert(weights_key, (buf.clone(), rows, cols));
+                buf
+            }
+        };
+
+        let mut scratch_guard = self.gemv_scratch_pool.lock().map_err(|e| e.to_string())?;
+        let need_realloc = match &*scratch_guard {
+            Some(pool) => pool.max_rows < rows || pool.max_cols < cols,
+            None => true,
+        };
+        if need_realloc {
+            let m_rows = rows.max(32768);
+            let m_cols = cols.max(4096);
+            let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("GEMV Uniform Buffer Pool"),
+                size: std::mem::size_of::<GemvQ4Uniforms>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let x_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("GEMV X Buffer Pool"),
+                size: (m_cols * std::mem::size_of::<f32>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let output_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("GEMV Output Buffer Pool"),
+                size: (m_rows * std::mem::size_of::<f32>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("GEMV Readback Buffer Pool"),
+                size: (m_rows * std::mem::size_of::<f32>()) as u64,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            *scratch_guard = Some(GemvScratchPool {
+                max_rows: m_rows,
+                max_cols: m_cols,
+                uniform_buf,
+                x_buf,
+                output_buf,
+                readback_buf,
+            });
+        }
+
+        let pool = scratch_guard.as_ref().unwrap();
+        queue.write_buffer(&pool.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+        queue.write_buffer(&pool.x_buf, 0, bytemuck::cast_slice(&x[..cols]));
+
+        let output_byte_size = (rows * std::mem::size_of::<f32>()) as u64;
+        let bind_group_layout = self.gemv_q4_0_pipeline.get_bind_group_layout(0);
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("GEMV Q4_0 Bind Group"),
+            layout: &bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: pool.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: weights_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: pool.x_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: pool.output_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("GEMV Q4_0 Command Encoder"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("GEMV Q4_0 Compute Pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.gemv_q4_0_pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(rows as u32, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&pool.output_buf, 0, &pool.readback_buf, 0, output_byte_size);
+        queue.submit(Some(encoder.finish()));
+
+        let slice = pool.readback_buf.slice(..output_byte_size);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = sender.send(res);
+        });
+        device.poll(wgpu::Maintain::Wait);
+        receiver
+            .recv()
+            .map_err(|e| format!("Failed to receive map event: {:?}", e))?
+            .map_err(|e| format!("Failed to map buffer: {:?}", e))?;
+
+        let data = slice.get_mapped_range();
+        let result: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
+        drop(data);
+        pool.readback_buf.unmap();
+        Ok(result)
+    }
 }
 
 // Global Singleton Pipelines
@@ -702,6 +893,26 @@ pub fn gpu_gemv_f32(weights: &[f32], x: &[f32], rows: usize, cols: usize) -> Opt
         GLOBAL_GPU_PIPELINES
             .as_ref()
             .and_then(|p| p.execute_gemv_f32(weights, x, rows, cols).ok())
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        None
+    }
+}
+
+/// Helper para ejecutar GEMV Q4_0 cuantizado en GPU (Vulkan/WGPU) si está disponible
+#[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
+pub fn gpu_gemv_q4_0(
+    blocks: &[crate::io::header::Q4_0Block],
+    x: &[f32],
+    rows: usize,
+    cols: usize,
+) -> Option<Vec<f32>> {
+    #[cfg(feature = "gpu")]
+    {
+        GLOBAL_GPU_PIPELINES
+            .as_ref()
+            .and_then(|p| p.execute_gemv_q4_0(blocks, x, rows, cols).ok())
     }
     #[cfg(not(feature = "gpu"))]
     {

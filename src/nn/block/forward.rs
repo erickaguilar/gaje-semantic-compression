@@ -229,4 +229,142 @@ impl RustGenomicBlock {
     pub fn clear_cache_core(&mut self) {
         self.attn.clear_cache_core();
     }
+
+    pub fn truncate_cache_core(&mut self, new_len: usize) {
+        self.attn.truncate_cache(new_len);
+    }
+
+    /// Prefill por lotes (*Batched GEMM*) de `B` tokens simultáneos reutilizando cada fila de pesos `B` veces.
+    pub fn forward_batch(&mut self, xs: Vec<Vec<f32>>, start_pos: usize) -> Result<Vec<Vec<f32>>, String> {
+        let batch = xs.len();
+        if batch == 0 {
+            return Ok(Vec::new());
+        }
+        if batch == 1 || self.mla.is_some() || self.moe.is_some() || self.topology.is_some() {
+            let mut outs = Vec::with_capacity(batch);
+            for (t, x) in xs.into_iter().enumerate() {
+                outs.push(self.forward_core(x, start_pos + t)?);
+            }
+            return Ok(outs);
+        }
+
+        let is_gemma = self.act_fn == "geglu";
+        let norm_offset = if is_gemma { 1.0 } else { 0.0 };
+
+        // 1. Batched Attn RMSNorm
+        let xs_norm: Vec<Vec<f32>> = if !self.attn.rmsnorm_weight.is_empty() {
+            xs.iter()
+                .map(|x| unsafe {
+                    crate::compute::kernels::rms_norm_offset(
+                        x,
+                        &self.attn.rmsnorm_weight,
+                        self.attn.eps,
+                        norm_offset,
+                    )
+                })
+                .collect()
+        } else {
+            xs.clone()
+        };
+
+        // 2. Batched Q / K / V projections
+        let (qs, ks, vs) = if let Some(ref qkv_gen) = self.fused_qkv {
+            let qkvs = qkv_gen.forward_batched_core(&xs_norm)?;
+            let q_dim = self.attn.n_head * self.attn.head_dim;
+            let kv_dim = self.attn.n_head_kv * self.attn.head_dim;
+            let mut qs = Vec::with_capacity(batch);
+            let mut ks = Vec::with_capacity(batch);
+            let mut vs = Vec::with_capacity(batch);
+            for qkv in qkvs {
+                qs.push(qkv[0..q_dim].to_vec());
+                ks.push(qkv[q_dim..q_dim + kv_dim].to_vec());
+                vs.push(qkv[q_dim + kv_dim..q_dim + 2 * kv_dim].to_vec());
+            }
+            (qs, ks, vs)
+        } else {
+            let qs = self.q_gen.forward_batched_core(&xs_norm)?;
+            let ks = self.k_gen.forward_batched_core(&xs_norm)?;
+            let vs = self.v_gen.forward_batched_core(&xs_norm)?;
+            (qs, ks, vs)
+        };
+
+        // 3. Causal RoPE + Attention step-by-step appending to KV cache
+        let mut attn_outs = Vec::with_capacity(batch);
+        for (t, ((q, k), v)) in qs.into_iter().zip(ks.into_iter()).zip(vs.into_iter()).enumerate() {
+            let a = self.attn.forward_attention_core(q, k, v, start_pos + t)?;
+            let a_in = if let Some(ref sub_norm) = self.attn_sub_norm {
+                if sub_norm.len() == a.len() {
+                    unsafe { crate::compute::kernels::rms_norm(&a, sub_norm, self.eps) }
+                } else {
+                    a
+                }
+            } else {
+                a
+            };
+            attn_outs.push(a_in);
+        }
+
+        // 4. Batched O projection + residual
+        let proj_attns = self.w_o.forward_batched_core(&attn_outs)?;
+        let mut xs_post = xs;
+        for (x_p, p_a) in xs_post.iter_mut().zip(proj_attns.iter()) {
+            for (xi, &ai) in x_p.iter_mut().zip(p_a.iter()) {
+                *xi += ai;
+            }
+        }
+
+        // 5. Batched FFN RMSNorm + Gate/Up + Activation
+        let xs_ffn_n: Vec<Vec<f32>> = xs_post
+            .iter()
+            .map(|x| unsafe {
+                crate::compute::kernels::rms_norm_offset(x, &self.ffn_norm, self.eps, norm_offset)
+            })
+            .collect();
+
+        let (gates, ups) = if let Some(ref gate_up_gen) = self.fused_gate_up {
+            let gus = gate_up_gen.forward_batched_core(&xs_ffn_n)?;
+            let mut gs = Vec::with_capacity(batch);
+            let mut us = Vec::with_capacity(batch);
+            for gu in gus {
+                let fd = gu.len() / 2;
+                gs.push(gu[0..fd].to_vec());
+                us.push(gu[fd..2 * fd].to_vec());
+            }
+            (gs, us)
+        } else {
+            let gs = self.gate_gen.forward_batched_core(&xs_ffn_n)?;
+            let us = self.up_gen.forward_batched_core(&xs_ffn_n)?;
+            (gs, us)
+        };
+
+        let mut ffn_mids = Vec::with_capacity(batch);
+        for (gate, up) in gates.iter().zip(ups.iter()) {
+            let mut out = vec![0.0f32; gate.len()];
+            if self.act_fn == "geglu" {
+                crate::compute::kernels::geglu(gate, up, &mut out);
+            } else if self.act_fn == "relu2" || self.act_fn == "relu2_glu" {
+                crate::compute::kernels::relu2_glu(gate, up, &mut out);
+            } else if self.act_fn == "reluglu" || self.act_fn == "relu_glu" {
+                crate::compute::kernels::relu_glu(gate, up, &mut out);
+            } else {
+                crate::compute::kernels::swiglu_balanced(gate, up, &mut out, self.h_scale);
+            }
+            if let Some(ref sub_norm) = self.ffn_sub_norm {
+                if sub_norm.len() == out.len() {
+                    out = unsafe { crate::compute::kernels::rms_norm(&out, sub_norm, self.eps) };
+                }
+            }
+            ffn_mids.push(out);
+        }
+
+        // 6. Batched Down projection + residual
+        let proj_ffns = self.w_down.forward_batched_core(&ffn_mids)?;
+        for (x_p, p_f) in xs_post.iter_mut().zip(proj_ffns.iter()) {
+            for (xi, &fi) in x_p.iter_mut().zip(p_f.iter()) {
+                *xi += fi;
+            }
+        }
+
+        Ok(xs_post)
+    }
 }

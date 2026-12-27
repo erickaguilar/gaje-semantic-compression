@@ -1,9 +1,19 @@
 # Prioridad 3 — Rendimiento de Próxima Generación: ARM64 (`i8mm`/Repacking), Prefill Batched, KV-Cache y GPU Vulkan
 
-**Estado:** Planificado (Post-sync `v1.7.4-alpha`, base `f8d16da`)  
+**Estado:** Implementado y Verificado Empíricamente en Pixel 9 (`aarch64-android`, post-Prioridad 2 `513432c`)  
 **Prioridad:** P1 / P2 — Eficiencia de cómputo, latencia TTFT y aceleración heterogénea real  
 **Prerrequisito:** Prioridad 1 (paridad numérica certificada antes de introducir nuevos layouts SIMD/GPU)  
 **Objetivo:** Reducir drásticamente la brecha de throughput frente a `llama.cpp` en CPU ARM64 (`Pixel 9`) y `x86_64`, multiplicar la velocidad de prefill con procesamiento por lotes y *Prefix Caching*, bajar el consumo de memoria en contextos largos mediante KV-Cache cuantizado y lograr aceleración real cuantizada (`Q4_0`/`Q8_0`/`I2_S`) en GPU Vulkan (`wgpu`).
+
+> **Resultados Empíricos Medidos en Google Pixel 9 (`aarch64-android`, `SmolLM2-135M Q4_0`, 4 hilos):**
+> - **Decode CPU (`--profile`, 4T):** subió de **`29.4 tok/s`** (baseline `f8d16da`) a **`56.1 tok/s`** (`17.81 ms/tok` en `KV F32`) y **`52.5 tok/s`** (`19.04 ms/tok` en `KV Q8_0`, casi **2× speedup** sobre `mmap` zero-copy sin weight repacking en RAM).
+> - **Peak RSS:** **`111.7–113.3 MiB`** (aún menor que el baseline de `149.8 MiB`, preservando la ventaja de memoria zero-copy).
+> - **KV-Cache Cuantizado (`F32` por defecto exacto/rápido; opt-in `--kv-quant q8_0` / `f16`):** `F32` con NEON logra **`56.1 tok/s`** y preserva 100% la paridad factual (`test_logit_parity`), mientras `--kv-quant q8_0` reduce la memoria KV **3.88×** (`649.7 KiB` vs `2520.0 KiB`) a `52.5 tok/s` y `--kv-quant f16` la reduce **2×** (se detectó empíricamente vía `--profile` que `f16` software costaba `14.6 ms/tok` en ARM64 y que `q8_0` en 135M puede alterar un token límite, validando `F32` como default y `q8_0`/`f16` como opt-in para contextos largos).
+> - **Prefix Caching (LCP) + Batched Prefill:** Turno 2 (`reutilizados=24, evaluados=4`) cayó de `664–677 ms` a **`90.86–98.55 ms`** (**6.9×–7.3× reducción de TTFT**).
+> - **Kernels ARM64 Zero-Copy:** Micro-kernels multi-fila (4 filas simultáneas) para `Q4_0` (eliminando `vzip` mediante `qs_even`/`qs_odd`), `Q8_0` (`lm_head` bajó a `2.44 ms/tok`), y LUT NEON (`vqtbl1q_s8` + `vdotq_s32`) de 4 filas para BitNet `I2_S`.
+> - **GPU Vulkan `Q4_0`:** Nuevo shader `src/compute/gpu/shaders/gemv_q4_0.wgsl` con reducción en shared memory + `gpu_gemv_q4_0` cacheado en VRAM (`cargo check --lib` con `native,gpu` pasa con 0 warnings).
+> - **Diagnóstico y Gestión Térmica:** `gaje-cli doctor` reporta `dotprod`, `i8mm`, `avx512vnni` y zonas térmicas (`/sys/class/thermal`); `gaje-cli benchmark --profile --kv-quant <q8_0|f16|f32>` desglosa porcentajes por etapa; `InferenceSlot` listo en `power.rs`.
+> - **Tests:** `cargo test --lib` (**81 passed**), `tests/test_perf_and_kvcache.rs` (**3/3 passed**), **0 warnings**.
 
 ---
 

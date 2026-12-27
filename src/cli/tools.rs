@@ -456,25 +456,70 @@ pub fn benchmark_cmd_with_gpu(
     output_path_opt: Option<&str>,
     gpu_layers: usize,
 ) -> Result<(), String> {
+    benchmark_cmd_extended(
+        model_path,
+        suite,
+        custom_prompt_opt,
+        max_tokens,
+        corpus_opt,
+        format_type,
+        output_path_opt,
+        gpu_layers,
+        "f16",
+        false,
+    )
+}
+
+/// ⏱️ Variante completa de `benchmark_cmd` con `--kv-quant` (`f16`/`q8_0`/`f32`) y `--profile` de micro-latencias.
+#[allow(clippy::too_many_arguments)]
+pub fn benchmark_cmd_extended(
+    model_path: &str,
+    suite: &str,
+    custom_prompt_opt: Option<&str>,
+    max_tokens: usize,
+    corpus_opt: Option<&str>,
+    format_type: &str,
+    output_path_opt: Option<&str>,
+    gpu_layers: usize,
+    kv_quant_str: &str,
+    profile_stages: bool,
+) -> Result<(), String> {
     println!(
         "\n🧬 ==============================================================================="
     );
-    println!("⏱️  GAJE HELIX — Suite Unificada de Benchmarks & Eval Harness v1.7.0");
+    println!("⏱️  GAJE HELIX — Suite Unificada de Benchmarks & Eval Harness v1.7.4");
     println!("===============================================================================\n");
     println!("📦 Modelo Evaluado: {}", model_path);
     println!("🧪 Suite Activa:    '{}'", suite);
 
     let t0 = Instant::now();
     let (mut llm, tokenizer) = load_model_and_tokenizer(model_path)?;
+    let kv_quant = crate::nn::attention::KvCacheQuant::from_str_opt(kv_quant_str)
+        .unwrap_or(crate::nn::attention::KvCacheQuant::F16);
+    llm.set_kv_quant(kv_quant);
     if gpu_layers > 0 {
         let actual = llm.offload_to_gpu(gpu_layers)?;
         println!("   • GPU Offload:          {} capas (Vulkan/WGPU)", actual);
     }
     let load_time_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let initial_rss = get_resident_set_size_mb();
+    println!("   • KV-Cache Precisión:   {:?}", kv_quant);
     println!("   • Tiempo de Carga Mmap: {:.2} ms", load_time_ms);
     if initial_rss > 0.0 {
         println!("   • Memoria RSS Inicial:  {:.2} MB", initial_rss);
+    }
+    if let Some(th) = crate::compute::power::PowerManager::read_thermal_status() {
+        println!(
+            "   • Temperatura CPU/SoC:  {:.1} °C ({}) — {}",
+            th.max_temp_c,
+            th.hottest_zone,
+            if th.throttling_risk { "⚠️ Throttling risk" } else { "🟢 Normal" }
+        );
+    }
+
+    if profile_stages {
+        run_stage_micro_profiler(&mut llm, &tokenizer, custom_prompt_opt, max_tokens.min(32).max(8))?;
+        return Ok(());
     }
 
     // Batería de prompts según suite seleccionada
@@ -775,6 +820,194 @@ fn chrono_timestamp() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     format!("POSIX: {}s", dt.as_secs())
+}
+
+/// Desglose real de micro-latencias por etapa (`--profile`) en decode y prefill.
+fn run_stage_micro_profiler(
+    llm: &mut crate::nn::GenomicLLM,
+    tokenizer: &GajeTokenizer,
+    custom_prompt_opt: Option<&str>,
+    decode_steps: usize,
+) -> Result<(), String> {
+    let prompt_txt = custom_prompt_opt
+        .unwrap_or("Explain in two concise sentences how semantic compression reduces memory usage on mobile devices.");
+    let tmpl = crate::compute::island::detect_chat_template_from_tokenizer(tokenizer);
+    let chat_prompt =
+        crate::compute::island::format_chat_prompt_from_template(tmpl, "", prompt_txt, None);
+    let prompt_tokens: Vec<usize> = tokenizer
+        .encode(&chat_prompt, false)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|t| t as usize)
+        .collect();
+
+    // 1. Medir Prefill batched
+    let t_pre = Instant::now();
+    let (_, _reused, evaluated) = llm.prefill_with_prefix_cache(&prompt_tokens)?;
+    let prefill_ms = t_pre.elapsed().as_secs_f64() * 1000.0;
+
+    // 2. Medir Prefix Caching en segundo turno (+4 tokens sobre mismo prefijo)
+    let mut turn2 = prompt_tokens.clone();
+    turn2.extend_from_slice(&[10, 11, 12, 13]);
+    let t_pre2 = Instant::now();
+    let (_, reused_t2, eval_t2) = llm.prefill_with_prefix_cache(&turn2)?;
+    let prefill_t2_ms = t_pre2.elapsed().as_secs_f64() * 1000.0;
+
+    // Reiniciar al prompt original para perfilar cada etapa del decode paso a paso
+    llm.clear_cache_core();
+    let (mut last_logits, _, _) = llm.prefill_with_prefix_cache(&prompt_tokens)?;
+
+    let mut t_rmsnorm = 0.0f64;
+    let mut t_qkv = 0.0f64;
+    let mut t_attn = 0.0f64;
+    let mut t_oproj = 0.0f64;
+    let mut t_ffn_gu = 0.0f64;
+    let mut t_ffn_down = 0.0f64;
+    let mut t_lm_head = 0.0f64;
+    let mut t_sampling = 0.0f64;
+
+    for _ in 0..decode_steps {
+        let ts = Instant::now();
+        let next_tok = last_logits
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        t_sampling += ts.elapsed().as_secs_f64() * 1000.0;
+
+        let pos = llm.blocks.first().map(|b| b.attn.k_cache_len()).unwrap_or(0);
+        let mut h = llm.get_token_embedding(next_tok)?;
+
+        for blk in &mut llm.blocks {
+            let is_gemma = blk.act_fn == "geglu";
+            let norm_offset = if is_gemma { 1.0 } else { 0.0 };
+
+            let t0 = Instant::now();
+            let x_norm = if !blk.attn.rmsnorm_weight.is_empty() {
+                unsafe {
+                    crate::compute::kernels::rms_norm_offset(
+                        &h,
+                        &blk.attn.rmsnorm_weight,
+                        blk.attn.eps,
+                        norm_offset,
+                    )
+                }
+            } else {
+                h.clone()
+            };
+            t_rmsnorm += t0.elapsed().as_secs_f64() * 1000.0;
+
+            let t1 = Instant::now();
+            let (q, k, v) = crate::nn::GenomicLinear::forward_fused_3(
+                &blk.q_gen,
+                &blk.k_gen,
+                &blk.v_gen,
+                &x_norm,
+                None,
+            )?;
+            t_qkv += t1.elapsed().as_secs_f64() * 1000.0;
+
+            let t2 = Instant::now();
+            let attn_out = blk.attn.forward_attention_core(q, k, v, pos)?;
+            t_attn += t2.elapsed().as_secs_f64() * 1000.0;
+
+            let t3 = Instant::now();
+            let proj_a = blk.w_o.forward_core(attn_out, None, false)?;
+            for (hi, &ai) in h.iter_mut().zip(proj_a.iter()) {
+                *hi += ai;
+            }
+            t_oproj += t3.elapsed().as_secs_f64() * 1000.0;
+
+            let t4 = Instant::now();
+            let x_ffn_n = unsafe {
+                crate::compute::kernels::rms_norm_offset(&h, &blk.ffn_norm, blk.eps, norm_offset)
+            };
+            t_rmsnorm += t4.elapsed().as_secs_f64() * 1000.0;
+
+            let t5 = Instant::now();
+            let (gate, up) = crate::nn::GenomicLinear::forward_fused_2(
+                &blk.gate_gen,
+                &blk.up_gen,
+                &x_ffn_n,
+                None,
+            )?;
+            let mut ffn_out = vec![0.0f32; gate.len()];
+            if blk.act_fn == "geglu" {
+                crate::compute::kernels::geglu(&gate, &up, &mut ffn_out);
+            } else if blk.act_fn == "relu2" || blk.act_fn == "relu2_glu" {
+                crate::compute::kernels::relu2_glu(&gate, &up, &mut ffn_out);
+            } else {
+                crate::compute::kernels::swiglu_balanced(&gate, &up, &mut ffn_out, blk.h_scale);
+            }
+            t_ffn_gu += t5.elapsed().as_secs_f64() * 1000.0;
+
+            let t6 = Instant::now();
+            let proj_f = blk.w_down.forward_core(ffn_out, None, false)?;
+            for (hi, &fi) in h.iter_mut().zip(proj_f.iter()) {
+                *hi += fi;
+            }
+            t_ffn_down += t6.elapsed().as_secs_f64() * 1000.0;
+        }
+
+        let t7 = Instant::now();
+        let h_norm = unsafe { crate::compute::kernels::rms_norm(&h, &llm.output_norm, llm.eps) };
+        t_rmsnorm += t7.elapsed().as_secs_f64() * 1000.0;
+
+        let t8 = Instant::now();
+        last_logits = llm.lm_head.forward_core(h_norm, None, false)?;
+        t_lm_head += t8.elapsed().as_secs_f64() * 1000.0;
+    }
+
+    let total_decode_ms =
+        t_rmsnorm + t_qkv + t_attn + t_oproj + t_ffn_gu + t_ffn_down + t_lm_head + t_sampling;
+    let ms_per_tok = total_decode_ms / decode_steps.max(1) as f64;
+    let decode_tps = 1000.0 / ms_per_tok.max(1e-6);
+    let prefill_tps = (evaluated as f64) / (prefill_ms / 1000.0).max(1e-6);
+    let kv_kib = llm.kv_cache_bytes() as f64 / 1024.0;
+    let peak_rss = get_resident_set_size_mb();
+
+    println!("\n🔬 PERFILADO DE MICRO-LATENCIAS (--profile):");
+    println!(
+        "   • Prefill Batched ({} toks):    {:.2} ms ({:.1} tok/s)",
+        evaluated, prefill_ms, prefill_tps
+    );
+    println!(
+        "   • Turno 2 Prefix Cache:         {:.2} ms (reutilizados={}, evaluados={})",
+        prefill_t2_ms, reused_t2, eval_t2
+    );
+    println!(
+        "   • Decode ({} pasos):            {:.2} ms/tok ({:.1} tok/s) | KV-Cache: {:.1} KiB | RSS: {:.1} MB\n",
+        decode_steps, ms_per_tok, decode_tps, kv_kib, peak_rss
+    );
+
+    println!(
+        "   {:<16} {:>12} {:>12} {:>10}",
+        "ETAPA", "TOTAL (ms)", "MS / TOK", "PESO (%)"
+    );
+    println!("   {:-<16} {:-<12} {:-<12} {:-<10}", "", "", "", "");
+    let stages = [
+        ("rmsnorm", t_rmsnorm),
+        ("qkv_proj", t_qkv),
+        ("attention_kv", t_attn),
+        ("o_proj", t_oproj),
+        ("ffn_gate_up", t_ffn_gu),
+        ("ffn_down", t_ffn_down),
+        ("lm_head", t_lm_head),
+        ("sampling", t_sampling),
+    ];
+    for (name, ms) in stages {
+        let pct = (ms / total_decode_ms.max(1e-6)) * 100.0;
+        println!(
+            "   {:<16} {:>12.2} {:>12.3} {:>9.1}%",
+            name,
+            ms,
+            ms / decode_steps.max(1) as f64,
+            pct
+        );
+    }
+    println!("\n===============================================================================\n");
+    Ok(())
 }
 
 /// Evalúa Cross-Entropy y Perplejidad reales en ventana deslizante (sin K-WTA ni stubs).

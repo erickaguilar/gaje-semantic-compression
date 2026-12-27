@@ -67,6 +67,53 @@ fn apply_rope_heads_f64(
     }
 }
 
+/// Precisión de almacenamiento de la caché KV (acumuladores Q·K^T y Softmax siempre en f32).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KvCacheQuant {
+    F32,
+    F16,
+    Q8_0,
+}
+
+impl KvCacheQuant {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "f32" | "fp32" => Some(Self::F32),
+            "f16" | "fp16" => Some(Self::F16),
+            "q8" | "q8_0" | "int8" => Some(Self::Q8_0),
+            _ => None,
+        }
+    }
+}
+
+/// Vector KV cuantizado por cabeza en INT8 simétrico (`scale: f16` por cabeza + `qs: Vec<i8>`).
+#[derive(Clone)]
+pub struct KvQ8Entry {
+    pub scales: Vec<half::f16>,
+    pub qs: Vec<i8>,
+}
+
+impl KvQ8Entry {
+    fn quantize(vec: &[f32], n_head_kv: usize, head_dim: usize) -> Self {
+        let mut scales = Vec::with_capacity(n_head_kv);
+        let mut qs = vec![0i8; n_head_kv * head_dim];
+        for h in 0..n_head_kv {
+            let off = h * head_dim;
+            let slice = &vec[off..off + head_dim];
+            let max_abs = slice.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+            let scale = if max_abs > 0.0 { max_abs / 127.0 } else { 0.0 };
+            let f16_s = half::f16::from_f32(scale);
+            let eff_s = f16_s.to_f32();
+            let inv = if eff_s > 0.0 { 1.0 / eff_s } else { 0.0 };
+            scales.push(f16_s);
+            for i in 0..head_dim {
+                qs[off + i] = (slice[i] * inv).round().clamp(-127.0, 127.0) as i8;
+            }
+        }
+        Self { scales, qs }
+    }
+}
+
 /// Núcleo de Atención Genómica (Pure Rust)
 #[cfg_attr(feature = "python", pyclass)]
 #[derive(Clone)]
@@ -76,6 +123,12 @@ pub struct GenomicAttention {
     pub head_dim: usize,
     pub k_cache: Vec<Vec<f32>>,
     pub v_cache: Vec<Vec<f32>>,
+    pub k_cache_f16: Vec<Vec<half::f16>>,
+    pub v_cache_f16: Vec<Vec<half::f16>>,
+    pub k_cache_q8: Vec<KvQ8Entry>,
+    pub v_cache_q8: Vec<KvQ8Entry>,
+    pub kv_quant: KvCacheQuant,
+    pub cached_token_ids: Vec<usize>,
     pub rmsnorm_weight: Vec<f32>,
     pub eps: f32,
     pub rope_base: f32,
@@ -98,10 +151,49 @@ impl GenomicAttention {
             head_dim,
             k_cache: Vec::new(),
             v_cache: Vec::new(),
+            k_cache_f16: Vec::new(),
+            v_cache_f16: Vec::new(),
+            k_cache_q8: Vec::new(),
+            v_cache_q8: Vec::new(),
+            kv_quant: KvCacheQuant::F32,
+            cached_token_ids: Vec::new(),
             rmsnorm_weight,
             eps,
             rope_base,
             rope_style,
+        }
+    }
+
+    pub fn set_kv_quant(&mut self, mode: KvCacheQuant) {
+        if self.kv_quant != mode {
+            self.clear_cache_core();
+            self.kv_quant = mode;
+        }
+    }
+
+    pub fn kv_cache_bytes(&self) -> usize {
+        match self.kv_quant {
+            KvCacheQuant::F32 => {
+                (self.k_cache.iter().map(|v| v.len()).sum::<usize>()
+                    + self.v_cache.iter().map(|v| v.len()).sum::<usize>())
+                    * 4
+            }
+            KvCacheQuant::F16 => {
+                (self.k_cache_f16.iter().map(|v| v.len()).sum::<usize>()
+                    + self.v_cache_f16.iter().map(|v| v.len()).sum::<usize>())
+                    * 2
+            }
+            KvCacheQuant::Q8_0 => {
+                self.k_cache_q8
+                    .iter()
+                    .map(|e| e.qs.len() + e.scales.len() * 2)
+                    .sum::<usize>()
+                    + self
+                        .v_cache_q8
+                        .iter()
+                        .map(|e| e.qs.len() + e.scales.len() * 2)
+                        .sum::<usize>()
+            }
         }
     }
 
@@ -143,23 +235,80 @@ impl GenomicAttention {
             is_split,
             false,
         );
-        self.k_cache.push(k_rope);
-        self.v_cache.push(v_buf);
-        let seq_len = self.k_cache.len();
+
+        let seq_len = match self.kv_quant {
+            KvCacheQuant::F32 => {
+                self.k_cache.push(k_rope);
+                self.v_cache.push(v_buf);
+                self.k_cache.len()
+            }
+            KvCacheQuant::F16 => {
+                self.k_cache_f16
+                    .push(k_rope.iter().map(|&x| half::f16::from_f32(x)).collect());
+                self.v_cache_f16
+                    .push(v_buf.iter().map(|&x| half::f16::from_f32(x)).collect());
+                self.k_cache_f16.len()
+            }
+            KvCacheQuant::Q8_0 => {
+                self.k_cache_q8
+                    .push(KvQ8Entry::quantize(&k_rope, n_head_kv, head_dim));
+                self.v_cache_q8
+                    .push(KvQ8Entry::quantize(&v_buf, n_head_kv, head_dim));
+                self.k_cache_q8.len()
+            }
+        };
+
+        let kv_quant = self.kv_quant;
         let compute_head = |h: usize| -> Vec<f32> {
             let kv_h = h / n_groups;
             let kv_h_off = kv_h * head_dim;
             let q_slice = &q_rope[h * head_dim..(h + 1) * head_dim];
             let mut scores = vec![0.0f32; seq_len];
             let mut max_s = -f32::INFINITY;
-            for t in 0..seq_len {
-                let k_head = &self.k_cache[t][kv_h_off..kv_h_off + head_dim];
-                let s = unsafe { dot_product(q_slice, k_head) } * scale;
-                scores[t] = s;
-                if s > max_s {
-                    max_s = s;
+
+            match kv_quant {
+                KvCacheQuant::F32 => {
+                    for t in 0..seq_len {
+                        let k_head = &self.k_cache[t][kv_h_off..kv_h_off + head_dim];
+                        let s = unsafe { dot_product(q_slice, k_head) } * scale;
+                        scores[t] = s;
+                        if s > max_s {
+                            max_s = s;
+                        }
+                    }
+                }
+                KvCacheQuant::F16 => {
+                    for t in 0..seq_len {
+                        let k_head = &self.k_cache_f16[t][kv_h_off..kv_h_off + head_dim];
+                        let mut acc = 0.0f32;
+                        for i in 0..head_dim {
+                            acc += q_slice[i] * k_head[i].to_f32();
+                        }
+                        let s = acc * scale;
+                        scores[t] = s;
+                        if s > max_s {
+                            max_s = s;
+                        }
+                    }
+                }
+                KvCacheQuant::Q8_0 => {
+                    for t in 0..seq_len {
+                        let entry = &self.k_cache_q8[t];
+                        let k_scale = entry.scales[kv_h].to_f32();
+                        let k_qs = &entry.qs[kv_h_off..kv_h_off + head_dim];
+                        let mut acc = 0.0f32;
+                        for i in 0..head_dim {
+                            acc += q_slice[i] * (k_qs[i] as f32);
+                        }
+                        let s = acc * k_scale * scale;
+                        scores[t] = s;
+                        if s > max_s {
+                            max_s = s;
+                        }
+                    }
                 }
             }
+
             let mut sum_e = 0.0f32;
             for t in 0..seq_len {
                 scores[t] = (scores[t] - max_s).exp();
@@ -167,13 +316,38 @@ impl GenomicAttention {
             }
             let inv_s = 1.0 / (sum_e + 1e-12);
             let mut head_out = vec![0.0f32; head_dim];
-            for t in 0..seq_len {
-                let w = scores[t] * inv_s;
-                let v_head = &self.v_cache[t][kv_h_off..kv_h_off + head_dim];
-                for i in 0..head_dim {
-                    head_out[i] += w * v_head[i];
+
+            match kv_quant {
+                KvCacheQuant::F32 => {
+                    for t in 0..seq_len {
+                        let w = scores[t] * inv_s;
+                        let v_head = &self.v_cache[t][kv_h_off..kv_h_off + head_dim];
+                        for i in 0..head_dim {
+                            head_out[i] += w * v_head[i];
+                        }
+                    }
+                }
+                KvCacheQuant::F16 => {
+                    for t in 0..seq_len {
+                        let w = scores[t] * inv_s;
+                        let v_head = &self.v_cache_f16[t][kv_h_off..kv_h_off + head_dim];
+                        for i in 0..head_dim {
+                            head_out[i] += w * v_head[i].to_f32();
+                        }
+                    }
+                }
+                KvCacheQuant::Q8_0 => {
+                    for t in 0..seq_len {
+                        let entry = &self.v_cache_q8[t];
+                        let w = scores[t] * inv_s * entry.scales[kv_h].to_f32();
+                        let v_qs = &entry.qs[kv_h_off..kv_h_off + head_dim];
+                        for i in 0..head_dim {
+                            head_out[i] += w * (v_qs[i] as f32);
+                        }
+                    }
                 }
             }
+
             head_out
         };
         let heads_out: Vec<Vec<f32>> = if n_head * seq_len < 4096 {
@@ -193,9 +367,32 @@ impl GenomicAttention {
     pub fn clear_cache_core(&mut self) {
         self.k_cache.clear();
         self.v_cache.clear();
+        self.k_cache_f16.clear();
+        self.v_cache_f16.clear();
+        self.k_cache_q8.clear();
+        self.v_cache_q8.clear();
+        self.cached_token_ids.clear();
     }
+
+    pub fn truncate_cache(&mut self, new_len: usize) {
+        self.k_cache.truncate(new_len);
+        self.v_cache.truncate(new_len);
+        self.k_cache_f16.truncate(new_len);
+        self.v_cache_f16.truncate(new_len);
+        self.k_cache_q8.truncate(new_len);
+        self.v_cache_q8.truncate(new_len);
+        self.cached_token_ids.truncate(new_len);
+    }
+
     pub fn k_cache_len(&self) -> usize {
-        self.k_cache.len()
+        if !self.k_cache.is_empty() {
+            return self.k_cache.len();
+        }
+        match self.kv_quant {
+            KvCacheQuant::F32 => self.k_cache.len(),
+            KvCacheQuant::F16 => self.k_cache_f16.len(),
+            KvCacheQuant::Q8_0 => self.k_cache_q8.len(),
+        }
     }
 
     /// Forward de atención que además devuelve (salida, pesos softmax, q_rope)

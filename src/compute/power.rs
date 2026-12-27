@@ -266,6 +266,83 @@ impl PowerManager {
         }
         s
     }
+
+    /// Lectura best-effort de zonas térmicas del kernel (`/sys/class/thermal/thermal_zone*/temp`)
+    /// para detectar riesgo de *thermal throttling* en dispositivos Android/Linux.
+    pub fn read_thermal_status() -> Option<ThermalStatus> {
+        let mut max_temp_c = f32::NEG_INFINITY;
+        let mut hottest_zone = String::new();
+        let mut zones_read = 0usize;
+
+        for idx in 0..64 {
+            let temp_path = format!("/sys/class/thermal/thermal_zone{}/temp", idx);
+            let Ok(raw) = fs::read_to_string(&temp_path) else {
+                continue;
+            };
+            let Ok(val) = raw.trim().parse::<f32>() else {
+                continue;
+            };
+            let temp_c = if val.abs() > 200.0 { val / 1000.0 } else { val };
+            if !(5.0..=130.0).contains(&temp_c) {
+                continue;
+            }
+            zones_read += 1;
+            if temp_c > max_temp_c {
+                max_temp_c = temp_c;
+                let type_path = format!("/sys/class/thermal/thermal_zone{}/type", idx);
+                hottest_zone = fs::read_to_string(&type_path)
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_else(|_| format!("thermal_zone{}", idx));
+            }
+        }
+
+        if zones_read == 0 {
+            return None;
+        }
+        Some(ThermalStatus {
+            max_temp_c,
+            hottest_zone,
+            zones_read,
+            throttling_risk: max_temp_c >= 75.0,
+        })
+    }
+}
+
+/// Telemetría térmica best-effort para dispositivos móviles y edge.
+#[derive(Debug, Clone)]
+pub struct ThermalStatus {
+    pub max_temp_c: f32,
+    pub hottest_zone: String,
+    pub zones_read: usize,
+    pub throttling_risk: bool,
+}
+
+/// Abstracción de ranura de sesión KV para futura paginación / multi-sesión en `gaje-cli serve`.
+#[derive(Debug, Clone)]
+pub struct InferenceSlot {
+    pub slot_id: usize,
+    pub session_key: String,
+    pub cached_tokens: Vec<usize>,
+    pub active: bool,
+}
+
+impl InferenceSlot {
+    pub fn new(slot_id: usize, session_key: impl Into<String>) -> Self {
+        Self {
+            slot_id,
+            session_key: session_key.into(),
+            cached_tokens: Vec::new(),
+            active: false,
+        }
+    }
+
+    pub fn longest_common_prefix(&self, tokens: &[usize]) -> usize {
+        self.cached_tokens
+            .iter()
+            .zip(tokens.iter())
+            .take_while(|(a, b)| a == b)
+            .count()
+    }
 }
 
 /// Configura el pool global de Rayon de forma silenciosa usando la política inteligente de hilos.
