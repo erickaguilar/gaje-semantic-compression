@@ -25,7 +25,9 @@ fn send_mcp_payload_with_url(input: &str, server_url: &str) -> Vec<Value> {
             .expect("Fallo escribiendo a stdin");
     }
 
-    let output = child.wait_with_output().expect("Fallo esperando al proceso");
+    let output = child
+        .wait_with_output()
+        .expect("Fallo esperando al proceso");
     let stdout_str = String::from_utf8_lossy(&output.stdout);
 
     stdout_str
@@ -108,7 +110,9 @@ fn test_mcp_resources_list_and_templates() {
     assert!(uris.contains(&"gmem://status"));
     assert!(uris.contains(&"gmem://niches/documental"));
 
-    let templates = responses[1]["result"]["resourceTemplates"].as_array().unwrap();
+    let templates = responses[1]["result"]["resourceTemplates"]
+        .as_array()
+        .unwrap();
     assert_eq!(templates[0]["uriTemplate"], "gmem://niches/{niche}");
 }
 
@@ -116,7 +120,10 @@ fn test_mcp_resources_list_and_templates() {
 fn test_mcp_embedded_standalone_full_crud() {
     let model_path = "models/production/smollm2_135m_from_q4.gaje";
     if !std::path::Path::new(model_path).exists() {
-        eprintln!("SKIP test_mcp_embedded_standalone_full_crud: falta {}", model_path);
+        eprintln!(
+            "SKIP test_mcp_embedded_standalone_full_crud: falta {}",
+            model_path
+        );
         return;
     }
 
@@ -160,26 +167,38 @@ fn test_mcp_embedded_standalone_full_crud() {
     assert_eq!(responses.len(), 7);
 
     // Extraer ID almacenado para limpieza con gmem_delete
-    let store_text = responses[1]["result"]["content"][0]["text"].as_str().unwrap();
+    let store_text = responses[1]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(store_text.contains("almacenado exitosamente"));
     let stored_id: u64 = store_text
         .lines()
         .find_map(|l| l.strip_prefix("ID: ").and_then(|v| v.trim().parse().ok()))
         .expect("ID almacenado no encontrado");
 
-    let list_text = responses[2]["result"]["content"][0]["text"].as_str().unwrap();
+    let list_text = responses[2]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(list_text.contains("GAJE_MCP_EMBEDDED_SENTINEL"));
 
-    let query_text = responses[3]["result"]["content"][0]["text"].as_str().unwrap();
+    let query_text = responses[3]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(query_text.contains("GAJE_MCP_EMBEDDED_SENTINEL"));
 
-    let stats_text = responses[4]["result"]["content"][0]["text"].as_str().unwrap();
+    let stats_text = responses[4]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(stats_text.contains("\"mode\": \"embedded\""));
 
-    let status_res = responses[5]["result"]["contents"][0]["text"].as_str().unwrap();
+    let status_res = responses[5]["result"]["contents"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(status_res.contains("smollm2_135m_from_q4.gaje"));
 
-    let cons_text = responses[6]["result"]["content"][0]["text"].as_str().unwrap();
+    let cons_text = responses[6]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(cons_text.contains("\"status\": \"consolidated\""));
 
     // Eliminar el recuerdo sentinel para dejar el disco limpio
@@ -217,9 +236,7 @@ fn test_mcp_offline_server_error() {
 
     // Debe ser un error JSON-RPC con código -32000
     assert_eq!(resp["error"]["code"], -32000);
-    let msg = resp["error"]["message"]
-        .as_str()
-        .expect("mensaje de error");
+    let msg = resp["error"]["message"].as_str().expect("mensaje de error");
     assert!(msg.contains("Servidor GAJE no disponible"));
 }
 
@@ -276,14 +293,19 @@ fn test_mcp_e2e_full_cycle_query_and_store() {
                     });
                     let mut resp = Response::from_string(resp_body.to_string())
                         .with_status_code(StatusCode(200));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                 } else if url == "/api/memory/query" && method == tiny_http::Method::Post {
                     let mut body = String::new();
                     let _ = req.as_reader().read_to_string(&mut body);
                     let val: Value = serde_json::from_str(&body).unwrap_or(serde_json::json!({}));
                     // Validar que se recibió query o text
-                    let q = val["query"].as_str().or_else(|| val["text"].as_str()).unwrap_or("");
+                    let q = val["query"]
+                        .as_str()
+                        .or_else(|| val["text"].as_str())
+                        .unwrap_or("");
                     assert!(q.contains("Francia") || q.contains("capital"));
 
                     let resp_body = serde_json::json!({
@@ -300,10 +322,14 @@ fn test_mcp_e2e_full_cycle_query_and_store() {
                     });
                     let mut resp = Response::from_string(resp_body.to_string())
                         .with_status_code(StatusCode(200));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                 } else {
-                    let _ = req.respond(Response::from_string("Not Found").with_status_code(StatusCode(404)));
+                    let _ = req.respond(
+                        Response::from_string("Not Found").with_status_code(StatusCode(404)),
+                    );
                 }
             }
         }

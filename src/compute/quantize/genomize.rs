@@ -404,7 +404,11 @@ pub fn quantize_to_q8_0(f32_data: &[f32]) -> Vec<crate::io::header::Q8_0Block> {
             let scale = max_abs / 127.0;
             let f16_scale = half::f16::from_f32(scale);
             let eff_scale = f16_scale.to_f32();
-            let inv_scale = if eff_scale > 1e-7 { 1.0 / eff_scale } else { 0.0 };
+            let inv_scale = if eff_scale > 1e-7 {
+                1.0 / eff_scale
+            } else {
+                0.0
+            };
 
             let mut qs = [0i8; 32];
             for k in 0..32 {
@@ -450,7 +454,11 @@ pub fn quantize_bf16_to_q8_0(bf16_bytes: &[u8]) -> Vec<crate::io::header::Q8_0Bl
             let scale = max_abs / 127.0;
             let f16_scale = half::f16::from_f32(scale);
             let eff_scale = f16_scale.to_f32();
-            let inv_scale = if eff_scale > 1e-7 { 1.0 / eff_scale } else { 0.0 };
+            let inv_scale = if eff_scale > 1e-7 {
+                1.0 / eff_scale
+            } else {
+                0.0
+            };
 
             let mut qs = [0i8; 32];
             for k in 0..32 {
@@ -569,10 +577,9 @@ mod tests {
     fn test_quantize_to_i2_s_ternary_fidelity() {
         use crate::io::header::I2SBlock;
         let weights: Vec<f32> = vec![
-            0.9, -0.8, 0.05, 0.75, -0.95, 0.0, 0.85, -0.7,
-            0.1, -0.1, 0.9, -0.9, 0.02, 0.8, -0.85, 0.0,
-            -0.6, 0.65, 0.05, -0.75, 0.9, -0.8, 0.0, 0.7,
-            -0.08, 0.75, -0.9, 0.88, 0.01, -0.65, 0.6, -0.02,
+            0.9, -0.8, 0.05, 0.75, -0.95, 0.0, 0.85, -0.7, 0.1, -0.1, 0.9, -0.9, 0.02, 0.8, -0.85,
+            0.0, -0.6, 0.65, 0.05, -0.75, 0.9, -0.8, 0.0, 0.7, -0.08, 0.75, -0.9, 0.88, 0.01,
+            -0.65, 0.6, -0.02,
         ];
         let blocks = quantize_to_i2_s(&weights);
         assert_eq!(blocks.len(), 1);
@@ -687,7 +694,11 @@ pub fn quantize_to_q4_0(weights: &[f32]) -> Vec<Q4_0Block> {
             let range = (max_val - eff_min).max(0.0);
             let f16_scale = f16::from_f32(if range > 1e-7 { range / 15.0 } else { 0.0 });
             let eff_scale = f16_scale.to_f32();
-            let inv_scale = if eff_scale > 1e-7 { 1.0 / eff_scale } else { 0.0 };
+            let inv_scale = if eff_scale > 1e-7 {
+                1.0 / eff_scale
+            } else {
+                0.0
+            };
 
             let mut qs = [0u8; 16];
             for k in 0..16 {
@@ -735,32 +746,35 @@ pub fn transcode_gguf_q4_0_to_blocks(
         total_blocks
     ];
 
-    blocks.par_iter_mut().enumerate().for_each(|(blk_idx, dst)| {
-        let offset = blk_idx * src_block_bytes;
-        if offset + src_block_bytes > data_u8.len() {
-            return;
-        }
-        let d = f16::from_le_bytes([data_u8[offset], data_u8[offset + 1]]);
-        let min_f16 = f16::from_f32(-8.0 * d.to_f32());
-        let src_qs = &data_u8[offset + 2..offset + 18];
+    blocks
+        .par_iter_mut()
+        .enumerate()
+        .for_each(|(blk_idx, dst)| {
+            let offset = blk_idx * src_block_bytes;
+            if offset + src_block_bytes > data_u8.len() {
+                return;
+            }
+            let d = f16::from_le_bytes([data_u8[offset], data_u8[offset + 1]]);
+            let min_f16 = f16::from_f32(-8.0 * d.to_f32());
+            let src_qs = &data_u8[offset + 2..offset + 18];
 
-        let mut vals = [0u8; 32];
-        for j in 0..16 {
-            let b = src_qs[j];
-            vals[j] = b & 0x0F;
-            vals[j + 16] = (b >> 4) & 0x0F;
-        }
-        let mut dst_qs = [0u8; 16];
-        for k in 0..16 {
-            dst_qs[k] = (vals[k * 2] & 0x0F) | ((vals[k * 2 + 1] & 0x0F) << 4);
-        }
+            let mut vals = [0u8; 32];
+            for j in 0..16 {
+                let b = src_qs[j];
+                vals[j] = b & 0x0F;
+                vals[j + 16] = (b >> 4) & 0x0F;
+            }
+            let mut dst_qs = [0u8; 16];
+            for k in 0..16 {
+                dst_qs[k] = (vals[k * 2] & 0x0F) | ((vals[k * 2 + 1] & 0x0F) << 4);
+            }
 
-        *dst = Q4_0Block {
-            scale: d,
-            min: min_f16,
-            qs: dst_qs,
-        };
-    });
+            *dst = Q4_0Block {
+                scale: d,
+                min: min_f16,
+                qs: dst_qs,
+            };
+        });
 
     blocks
 }
@@ -785,32 +799,35 @@ pub fn transcode_gguf_q4_1_to_blocks(
         total_blocks
     ];
 
-    blocks.par_iter_mut().enumerate().for_each(|(blk_idx, dst)| {
-        let offset = blk_idx * src_block_bytes;
-        if offset + src_block_bytes > data_u8.len() {
-            return;
-        }
-        let d = f16::from_le_bytes([data_u8[offset], data_u8[offset + 1]]);
-        let m = f16::from_le_bytes([data_u8[offset + 2], data_u8[offset + 3]]);
-        let src_qs = &data_u8[offset + 4..offset + 20];
+    blocks
+        .par_iter_mut()
+        .enumerate()
+        .for_each(|(blk_idx, dst)| {
+            let offset = blk_idx * src_block_bytes;
+            if offset + src_block_bytes > data_u8.len() {
+                return;
+            }
+            let d = f16::from_le_bytes([data_u8[offset], data_u8[offset + 1]]);
+            let m = f16::from_le_bytes([data_u8[offset + 2], data_u8[offset + 3]]);
+            let src_qs = &data_u8[offset + 4..offset + 20];
 
-        let mut vals = [0u8; 32];
-        for j in 0..16 {
-            let b = src_qs[j];
-            vals[j] = b & 0x0F;
-            vals[j + 16] = (b >> 4) & 0x0F;
-        }
-        let mut dst_qs = [0u8; 16];
-        for k in 0..16 {
-            dst_qs[k] = (vals[k * 2] & 0x0F) | ((vals[k * 2 + 1] & 0x0F) << 4);
-        }
+            let mut vals = [0u8; 32];
+            for j in 0..16 {
+                let b = src_qs[j];
+                vals[j] = b & 0x0F;
+                vals[j + 16] = (b >> 4) & 0x0F;
+            }
+            let mut dst_qs = [0u8; 16];
+            for k in 0..16 {
+                dst_qs[k] = (vals[k * 2] & 0x0F) | ((vals[k * 2 + 1] & 0x0F) << 4);
+            }
 
-        *dst = Q4_0Block {
-            scale: d,
-            min: m,
-            qs: dst_qs,
-        };
-    });
+            *dst = Q4_0Block {
+                scale: d,
+                min: m,
+                qs: dst_qs,
+            };
+        });
 
     blocks
 }
@@ -877,5 +894,3 @@ pub fn quantize_to_i2_s(weights: &[f32]) -> Vec<crate::io::header::I2SBlock> {
         })
         .collect()
 }
-
-

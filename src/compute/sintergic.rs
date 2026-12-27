@@ -5,16 +5,17 @@ use crate::compute::lagrangian::LagrangianEngine;
 use rand::Rng;
 use std::cmp::Ordering;
 
-/// # 🧬 SintergicSampler: El Puente Transductor (Lattice -> Humano)
+/// Experimental temperature-scaled log-logit filter and sampler (`--features experimental`).
 ///
-/// Implementa la Teoría de Transducción Sintergial de Jacobo Grinberg.
-/// Este componente actúa como la "Aduana Dimensional" que traduce el espacio
-/// de fase cuántico (2 bits) en texto coherente mediante la Latencia de Arribo.
+/// Transforms input logits into shifted non-negative scores `potential = (max_logit - logit) / T`,
+/// maps each score through `LagrangianEngine::calculate_timing_delay` (`1.5 * ln(1 + potential)`),
+/// retains candidates within `min_delay + sintergy_threshold * k_wta_factor`, and samples from the
+/// surviving candidates proportionally to `exp(-potential)`.
 #[cfg_attr(feature = "python", pyclass)]
 #[derive(Clone)]
 pub struct SintergicSampler {
     pub engine: LagrangianEngine,
-    pub sintergy_threshold: f32, // Umbral de "Alta Sintergia" (Tick 0.1)
+    pub sintergy_threshold: f32, // Cutoff bandwidth in transformed log-score units
     pub last_phase: f32,
     pub last_velocity: f32,
 }
@@ -29,7 +30,8 @@ impl SintergicSampler {
         }
     }
 
-    /// Realiza la transducción dimensional filtrando el ruido del "tiempo" (latencia tardía).
+    /// Filters candidate tokens using a logarithmic margin threshold around the maximum logit
+    /// and performs softmax-weighted sampling over the retained subset.
     pub fn sample_sintergic_core(
         &mut self,
         logits: Vec<f32>,
@@ -42,29 +44,26 @@ impl SintergicSampler {
 
         let n_tokens = logits.len();
 
-        // 1. Transformar Logits en "Tiempo de Arribo" vía Motor Lagrangiano
-        // Cuanto más alto el logit, menor es la Energía Potencial (Resistencia).
+        // 1. Compute temperature-scaled logit gaps and logarithmic penalty scores.
         let mut temporal_arrivals = Vec::with_capacity(n_tokens);
         let max_logit = logits.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
 
         for (i, &energy) in logits.iter().enumerate() {
-            // Energía Potencial: V = max_logit - logit_actual (Resistencia semántica)
+            // Non-negative scaled gap from the peak logit: (max_logit - logit_i) / T
             let potential = (max_logit - energy) / temperature.max(1e-6);
 
-            // Usamos el Motor Lagrangiano para calcular el retraso geodésico
+            // Monotonic log-penalty score: 1.5 * ln(1 + potential)
             let latency = self.engine.calculate_timing_delay(potential);
 
-            // Resonancia: Inversa de la energía potencial para el muestreo final
+            // Unnormalized softmax weight: exp(-potential)
             let resonance = (-potential).exp();
 
             temporal_arrivals.push((i, latency, resonance));
         }
 
-        // 2. Colapso Sintergico (K-WTA por Latencia Geodésica)
-        // Ordenamos por latencia (los más rápidos/coherentes primero)
+        // 2. Sort ascending by penalty score (highest logits first) and apply threshold pruning.
         temporal_arrivals.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(Ordering::Equal));
 
-        // Filtrado K-WTA Dinámico
         let min_latency = temporal_arrivals[0].1;
         let survival_threshold = min_latency + (self.sintergy_threshold * k_wta_factor);
 
@@ -73,12 +72,11 @@ impl SintergicSampler {
             if candidate.1 <= survival_threshold {
                 survivors.push(candidate);
             } else {
-                break; // El resto están disueltos en el caos temporal
+                break;
             }
         }
 
-        // 3. Muestreo de la Dimensión Humana
-        // Si no hay supervivientes (colapso total), tomamos el más cercano a la luz.
+        // 3. Categorical draw over surviving candidates weighted by exp(-potential).
         if survivors.is_empty() {
             return Ok(temporal_arrivals[0].0);
         }
@@ -91,9 +89,8 @@ impl SintergicSampler {
         for &(id, latency, resonance) in &survivors {
             current_sum += resonance;
             if r_val <= current_sum {
-                // Actualizar estado del transductor
                 self.last_velocity = 1.0 - latency;
-                self.last_phase = (id % 16) as f32; // Aproximación de fase
+                self.last_phase = (id % 16) as f32;
                 return Ok(id);
             }
         }
@@ -131,7 +128,7 @@ impl SintergicSampler {
     }
 }
 
-/// # 🪐 Sampler Toroidal (Wrapper de SintergicSampler para Compatibilidad)
+/// Compatibility wrapper around [`SintergicSampler`] mapping `top_p` to `k_wta_factor = (1 - top_p) * 2`.
 #[cfg_attr(feature = "python", pyclass)]
 #[derive(Clone)]
 pub struct ToroidalSampler {

@@ -33,35 +33,57 @@ fn test_chunking_and_sliding_window_ablation() {
         sys_memory, user_msg
     );
 
-    let tokens_170: Vec<usize> = tokenizer.encode(&prompt_170, false).unwrap().into_iter().map(|t| t as usize).collect();
-    let tokens_72: Vec<usize> = tokenizer.encode(&prompt_72, false).unwrap().into_iter().map(|t| t as usize).collect();
+    let tokens_170: Vec<usize> = tokenizer
+        .encode(&prompt_170, false)
+        .unwrap()
+        .into_iter()
+        .map(|t| t as usize)
+        .collect();
+    let tokens_72: Vec<usize> = tokenizer
+        .encode(&prompt_72, false)
+        .unwrap()
+        .into_iter()
+        .map(|t| t as usize)
+        .collect();
 
     println!("Total tokens prompt largo:  {}", tokens_170.len());
     println!("Total tokens prompt memoria: {}", tokens_72.len());
 
     // Helper para generar texto dado un estado
-    let mut generate_from_current_state = |llm: &mut _impl::nn::llm::GenomicLLM, last_token: usize| -> String {
+    let mut generate_from_current_state = |llm: &mut _impl::nn::llm::GenomicLLM,
+                                           last_token: usize|
+     -> String {
         let max_tokens = 30;
         let mut last_logits = llm.forward_core(last_token, false).unwrap();
         let mut generated = Vec::new();
 
         for _ in 0..max_tokens {
-            if last_logits.is_empty() { break; }
+            if last_logits.is_empty() {
+                break;
+            }
             let mut logits = last_logits.clone();
             if generated.is_empty() {
                 for &eos_id in &eos_ids {
-                    if eos_id < logits.len() { logits[eos_id] = -1e9; }
+                    if eos_id < logits.len() {
+                        logits[eos_id] = -1e9;
+                    }
                 }
             }
             let next_tok = _impl::compute::sampling::sample_min_p(&logits, 0.0, 0.05).unwrap_or(0);
             generated.push(next_tok);
-            if eos_ids.contains(&next_tok) { break; }
+            if eos_ids.contains(&next_tok) {
+                break;
+            }
             last_logits = llm.forward_core(next_tok, false).unwrap();
         }
 
         let gen_u32: Vec<u32> = generated.into_iter().map(|t| t as u32).collect();
         let raw = tokenizer.decode(&gen_u32, true).unwrap_or_default();
-        raw.split("<|im_end|>").next().unwrap_or(&raw).trim().to_string()
+        raw.split("<|im_end|>")
+            .next()
+            .unwrap_or(&raw)
+            .trim()
+            .to_string()
     };
 
     // -------------------------------------------------------------

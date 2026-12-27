@@ -42,14 +42,20 @@ fn wait_for_server(base_url: &str, api_key: Option<&str>) {
         }
         thread::sleep(Duration::from_millis(150));
     }
-    panic!("El servidor gaje-cli serve no respondió a tiempo en {}", url);
+    panic!(
+        "El servidor gaje-cli serve no respondió a tiempo en {}",
+        url
+    );
 }
 
 #[test]
 fn test_openai_endpoints_and_bearer_auth() {
     let model_path = "models/production/smollm2_135m_from_q4.gaje";
     if !Path::new(model_path).exists() {
-        eprintln!("SKIP test_openai_endpoints_and_bearer_auth: falta {}", model_path);
+        eprintln!(
+            "SKIP test_openai_endpoints_and_bearer_auth: falta {}",
+            model_path
+        );
         return;
     }
 
@@ -130,7 +136,11 @@ fn test_openai_endpoints_and_bearer_auth() {
         .collect();
     assert!(!v0.is_empty());
     let norm: f64 = v0.iter().map(|x| x * x).sum::<f64>().sqrt();
-    assert!((norm - 1.0).abs() < 1e-3, "Embedding debe estar normalizado L2: norm={}", norm);
+    assert!(
+        (norm - 1.0).abs() < 1e-3,
+        "Embedding debe estar normalizado L2: norm={}",
+        norm
+    );
 
     // 4. POST /v1/chat/completions (non-streaming + stop string + usage)
     let chat_body = json!({
@@ -163,7 +173,12 @@ fn test_openai_endpoints_and_bearer_auth() {
         content
     );
     assert!(chat_json["usage"]["prompt_tokens"].as_u64().unwrap_or(0) > 0);
-    assert!(chat_json["usage"]["completion_tokens"].as_u64().unwrap_or(0) > 0);
+    assert!(
+        chat_json["usage"]["completion_tokens"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
 
     // 5. POST /v1/chat/completions (streaming SSE + [DONE])
     let stream_body = json!({

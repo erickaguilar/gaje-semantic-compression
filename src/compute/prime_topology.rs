@@ -1,14 +1,12 @@
-//! # 🧬 Topología de Números Primos, Coprimalidad y Resonancia Aperiódica (GAJE Helix)
+//! # Prime-Based Sequences, Modular Hashing, and Halton Samplers (`experimental`)
 //!
-//! Fundamentación teórica documentada en:
-//! `docs/research/PRIME_TOPOLOGY_COPRIMALITY_AND_RESONANCE_FINDINGS.md` y
-//! `docs/research/RNS_VECTOR_ARITHMETIC_AND_PRIME_FOUNDATIONS.md`.
-//!
-//! Rompe las simetrías nocivas de potencias de dos ($2^n$) en espacios cuantizados a 2 bits mediante:
-//! 1. **RoPE Coprimo:** Frecuencias angulares basadas en inversos de primos $\theta_k = \frac{2\pi}{p_k}$,
-//!    garantizando un ciclo aperiódico $\prod p_k \gg 10^{15}$ tokens por el Teorema Chino del Resto.
-//! 2. **Particionado en Campo de Fermat $\mathbb{F}_{257}$:** Hash universal para `.gmem` con varianza mínima.
-//! 3. **Secuencias de Halton Primas:** Muestreo cuasi-Monte Carlo para perturbaciones no colapsadas en pesos.
+//! Provides deterministic prime-number utilities used in experimental prototypes:
+//! 1. **Prime Table & Sieve:** Precomputed table of the first 100 primes with trial-division extension.
+//! 2. **Coprime Angular Frequencies:** Returns `2 * pi / p_k` for the first `count` primes.
+//! 3. **Modular Vector Hash (`mod 257`):** Simple linear-congruential bucket hash in `Z_257`
+//!    mapped modulo `num_buckets`.
+//! 4. **Halton Sequence Generator:** Multi-dimensional Van der Corput radical-inverse low-discrepancy
+//!    sequence using the first `dim` primes as bases.
 
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
@@ -17,14 +15,14 @@ use std::f32::consts::PI;
 
 /// Primeros números primos precalculados para acceso ultrarrápido en inferencia y RoPE.
 pub const CANONICAL_PRIMES: &[usize] = &[
-    2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89,
-    97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191,
-    193, 197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293,
-    307, 311, 313, 317, 331, 337, 347, 349, 353, 359, 367, 373, 379, 383, 389, 397, 401, 409, 419,
-    421, 431, 433, 439, 443, 449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509, 521, 523, 541,
+    2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
+    101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193,
+    197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307,
+    311, 313, 317, 331, 337, 347, 349, 353, 359, 367, 373, 379, 383, 389, 397, 401, 409, 419, 421,
+    431, 433, 439, 443, 449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509, 521, 523, 541,
 ];
 
-/// Módulo de operaciones topológicas basadas en números primos y campos finitos.
+/// Utility namespace for prime generation, coprime angular frequencies, and modular bucket hashing.
 #[cfg_attr(feature = "python", pyclass)]
 pub struct PrimeTopology;
 
@@ -83,9 +81,7 @@ impl PrimeTopology {
         primes
     }
 
-    /// Genera las frecuencias angulares RoPE coprimas $\theta_k = \frac{2\pi}{p_k}$.
-    /// Al ser todos los periodos $p_k$ primos relativos entre sí, el periodo conjunto del toroide
-    /// es el producto acumulado $T = \prod p_k$, eliminando el aliasing armónico en secuencias largas.
+    /// Generates angular frequencies `theta_k = 2 * pi / p_k` for the first `count` primes.
     pub fn generate_coprime_frequencies(count: usize) -> Vec<f32> {
         let primes = Self::first_n_primes(count);
         primes
@@ -94,9 +90,8 @@ impl PrimeTopology {
             .collect()
     }
 
-    /// Particionado proyectivo uniforme sobre el campo finito primo de Fermat $\mathbb{F}_{257}$:
-    /// $$h(\mathbf{v}) = \left( \left( \sum_{j=1}^{D} a_j \cdot \lfloor |v_j \cdot 1000| \rfloor + b \right) \bmod 257 \right) \bmod M$$
-    /// Evita el agrupamiento patológico y los cubos vacíos observados en particionados $2^n$.
+    /// Computes a deterministic modular bucket hash in `Z_257` from quantized magnitudes
+    /// `floor(|v_j| * 1000) + 1` weighted by `CANONICAL_PRIMES[j % 100]`, reduced modulo `num_buckets`.
     pub fn fermat_hash_257(vector: &[f32], num_buckets: usize) -> usize {
         if num_buckets == 0 {
             return 0;

@@ -147,4 +147,84 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
     await expect(archLink).toHaveCount(0);
     await expect(docsLink).toHaveCount(0);
   });
+
+  test('6. Mobile-First Viewport & Tri-Theme Invariants (.y2k-header overflow & 0px light radius)', async ({ page }) => {
+    await page.goto('/');
+    const vp = page.viewportSize();
+    const themes = ['dark', 'light', 'zen'];
+
+    for (const theme of themes) {
+      await page.evaluate((t) => {
+        document.documentElement.setAttribute('data-theme', t);
+      }, theme);
+
+      // .y2k-header overflow MUST never be hidden
+      const headerOverflow = await page.locator('header.y2k-header').evaluate((el) => {
+        const cs = window.getComputedStyle(el);
+        return { overflow: cs.overflow, overflowX: cs.overflowX, overflowY: cs.overflowY };
+      });
+      expect(headerOverflow.overflow).not.toBe('hidden');
+      expect(headerOverflow.overflowY).not.toBe('hidden');
+
+      // Core control buttons must remain visible and inside viewport bounds
+      for (const selector of ['#y2k-menu-btn', '#direct-theme-toggle', '#send-btn']) {
+        const el = page.locator(selector);
+        await expect(el).toBeVisible();
+        const box = await el.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(vp.width + 2);
+      }
+
+      // In y2k-light (Scandinavian Design), buttons/panels must maintain 0px border-radius
+      if (theme === 'light') {
+        const radius = await page.locator('#send-btn').evaluate((el) => window.getComputedStyle(el).borderRadius);
+        expect(radius).toBe('0px');
+      }
+    }
+  });
+
+  test('7. Sidebar .gmem Memory Mini-Panel Add & Delete Flow', async ({ page }) => {
+    await page.goto('/');
+
+    const openSidebarBtn = page.locator('#sidebar-toggle-btn, #chat-sidebar-toggle, [data-action="toggle-sidebar"]').first();
+    if (await openSidebarBtn.count()) {
+      await openSidebarBtn.click();
+    } else {
+      await page.evaluate(() => window.ChatSidebarController?.open());
+    }
+
+    const toggleBtn = page.locator('#sidebar-gmem-toggle');
+    await expect(toggleBtn).toBeVisible();
+    await toggleBtn.click();
+
+    const factText = 'GAJE usa licencia Apache-2.0 para Linux Foundation.';
+    await page.locator('#sidebar-gmem-input').fill(factText);
+    await page.locator('#sidebar-gmem-add-btn').click();
+
+    const factItem = page.locator('#sidebar-gmem-list .gmem-item', { hasText: factText });
+    await expect(factItem).toBeVisible();
+
+    await factItem.locator('.gmem-delete-btn').click();
+    await expect(factItem).toHaveCount(0);
+  });
+
+  test('8. Zero-Server WASM <-> Native Server Mode Switching & Apache-2.0 Footer Badge', async ({ page }) => {
+    await page.goto('/');
+
+    const footerBadge = page.locator('.license-badge');
+    await expect(footerBadge).toBeVisible();
+    await expect(footerBadge).toHaveText('Apache-2.0');
+
+    const actionsBtn = page.locator('#chat-overflow-menu-btn');
+    await actionsBtn.click();
+    const engineSelect = page.locator('#engine-mode-select');
+    await expect(engineSelect).toBeVisible();
+
+    await engineSelect.selectOption('native');
+    expect(await page.evaluate(() => window.ChatState.engineMode)).toBe('native');
+
+    await engineSelect.selectOption('wasm');
+    expect(await page.evaluate(() => window.ChatState.engineMode)).toBe('wasm');
+  });
 });

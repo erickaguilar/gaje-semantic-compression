@@ -25,13 +25,20 @@ module.exports = defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
     },
+    {
+      name: 'mobile-360',
+      use: {
+        ...devices['Pixel 5'],
+        viewport: { width: 360, height: 800 },
+      },
+    },
   ],
   webServer: {
-    command: 'cargo run --bin gaje-cli -- serve --port 8080',
+    command: 'cargo run --bin gaje-cli --no-default-features --features native -- serve --chat-only --port 8080',
     url: 'http://127.0.0.1:8080',
     cwd: repoRoot,
     reuseExistingServer: !process.env.CI,
-    timeout: 20 * 1000,
+    timeout: 120 * 1000,
     env: {
       GAJE_AUTO_LOAD_MODEL: 'false',
       GAJE_TEST_MODE: 'true',

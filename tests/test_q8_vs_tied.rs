@@ -29,7 +29,10 @@ fn test_q8_0_vs_tied_embeddings() {
 
     let out_f = llm.embeddings.out_features;
     let in_f = llm.embeddings.in_features;
-    println!("📐 Dimensiones del vocabulario: out_features={}, in_features={}", out_f, in_f);
+    println!(
+        "📐 Dimensiones del vocabulario: out_features={}, in_features={}",
+        out_f, in_f
+    );
 
     println!("⚡ Recuantizando embeddings a Q8_0 genuino en paralelo con Rayon...");
     let t0 = std::time::Instant::now();
@@ -41,17 +44,25 @@ fn test_q8_0_vs_tied_embeddings() {
         })
         .collect();
     let elapsed = t0.elapsed();
-    println!("✅ Recuantizados {} bloques Q8_0 en {:.2}s ({:.1} MB)", 
-        q8_blocks.len(), 
+    println!(
+        "✅ Recuantizados {} bloques Q8_0 en {:.2}s ({:.1} MB)",
+        q8_blocks.len(),
         elapsed.as_secs_f32(),
         (q8_blocks.len() * std::mem::size_of::<Q8_0Block>()) as f32 / 1024.0 / 1024.0
     );
 
     // Verificar que los bloques NO sean ceros
     let non_zero_scales = q8_blocks.iter().filter(|b| b.scale.to_f32() > 0.0).count();
-    println!("   • Bloques con escala no nula: {} / {} ({:.2}%)", 
-        non_zero_scales, q8_blocks.len(), (non_zero_scales as f64 / q8_blocks.len() as f64) * 100.0);
-    assert!(non_zero_scales > q8_blocks.len() / 2, "La mayoría de los bloques deben ser no nulos");
+    println!(
+        "   • Bloques con escala no nula: {} / {} ({:.2}%)",
+        non_zero_scales,
+        q8_blocks.len(),
+        (non_zero_scales as f64 / q8_blocks.len() as f64) * 100.0
+    );
+    assert!(
+        non_zero_scales > q8_blocks.len() / 2,
+        "La mayoría de los bloques deben ser no nulos"
+    );
 
     let q8_head = GenomicLinear::from_weight_storage(
         WeightDatabase::GenomicQ8_0(WeightBuffer::from(q8_blocks.clone())),
@@ -89,29 +100,64 @@ fn test_q8_0_vs_tied_embeddings() {
         // 1. Evaluación con Tied Embeddings (Q4_0 fallback)
         llm.lm_head = tied_head.clone();
         llm.clear_cache_core();
-        let gen_tied = llm.generate_native_core(prompt_tokens.clone(), 30, 0.0, 1.0, eos_ids.clone()).unwrap();
-        let text_tied = tokenizer.decode(&gen_tied.into_iter().map(|t| t as u32).collect::<Vec<_>>(), true).unwrap_or_default();
-        let clean_tied = text_tied.split("<|im_end|>").next().unwrap_or(&text_tied).trim();
+        let gen_tied = llm
+            .generate_native_core(prompt_tokens.clone(), 30, 0.0, 1.0, eos_ids.clone())
+            .unwrap();
+        let text_tied = tokenizer
+            .decode(
+                &gen_tied.into_iter().map(|t| t as u32).collect::<Vec<_>>(),
+                true,
+            )
+            .unwrap_or_default();
+        let clean_tied = text_tied
+            .split("<|im_end|>")
+            .next()
+            .unwrap_or(&text_tied)
+            .trim();
 
         // 2. Evaluación con Q8_0 Genuino
         llm.lm_head = q8_head.clone();
         llm.clear_cache_core();
-        let gen_q8 = llm.generate_native_core(prompt_tokens.clone(), 30, 0.0, 1.0, eos_ids.clone()).unwrap();
-        let text_q8 = tokenizer.decode(&gen_q8.into_iter().map(|t| t as u32).collect::<Vec<_>>(), true).unwrap_or_default();
-        let clean_q8 = text_q8.split("<|im_end|>").next().unwrap_or(&text_q8).trim();
+        let gen_q8 = llm
+            .generate_native_core(prompt_tokens.clone(), 30, 0.0, 1.0, eos_ids.clone())
+            .unwrap();
+        let text_q8 = tokenizer
+            .decode(
+                &gen_q8.into_iter().map(|t| t as u32).collect::<Vec<_>>(),
+                true,
+            )
+            .unwrap_or_default();
+        let clean_q8 = text_q8
+            .split("<|im_end|>")
+            .next()
+            .unwrap_or(&text_q8)
+            .trim();
 
         println!("   [Tied Q4_0]: {:?}", clean_tied);
         println!("   [Real Q8_0]: {:?}", clean_q8);
-        println!("   • Tied tiene 'capitale': {}", clean_tied.contains("capitale"));
-        println!("   • Q8_0 tiene 'capitale': {}", clean_q8.contains("capitale"));
+        println!(
+            "   • Tied tiene 'capitale': {}",
+            clean_tied.contains("capitale")
+        );
+        println!(
+            "   • Q8_0 tiene 'capitale': {}",
+            clean_q8.contains("capitale")
+        );
         println!("   • Tied tiene 'e s':      {}", clean_tied.contains("e s"));
         println!("   • Q8_0 tiene 'e s':      {}", clean_q8.contains("e s"));
     }
 
     // 3. Escribir los pesos Q8_0 en el archivo .gaje en disco para eliminar el dead weight
-    println!("\n💾 Actualizando lm_head con los pesos reales Q8_0 en '{}'...", p);
+    println!(
+        "\n💾 Actualizando lm_head con los pesos reales Q8_0 en '{}'...",
+        p
+    );
     let reader = GajeFlatFileReader::open(p).expect("abrir .gaje");
-    let lm_entry = reader.tensor_map.get("lm_head").expect("lm_head entry").clone();
+    let lm_entry = reader
+        .tensor_map
+        .get("lm_head")
+        .expect("lm_head entry")
+        .clone();
     let abs_offset = reader.weights_offset + lm_entry.dna_off;
     drop(reader); // Cerrar mmap antes de escribir
 
@@ -121,11 +167,22 @@ fn test_q8_0_vs_tied_embeddings() {
             q8_blocks.len() * std::mem::size_of::<Q8_0Block>(),
         )
     };
-    assert_eq!(raw_bytes.len(), lm_entry.dna_len, "El tamaño de bytes debe coincidir exactamente");
+    assert_eq!(
+        raw_bytes.len(),
+        lm_entry.dna_len,
+        "El tamaño de bytes debe coincidir exactamente"
+    );
 
-    let mut file = OpenOptions::new().write(true).open(p).expect("abrir para escritura");
-    file.seek(SeekFrom::Start(abs_offset as u64)).expect("seek lm_head");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .open(p)
+        .expect("abrir para escritura");
+    file.seek(SeekFrom::Start(abs_offset as u64))
+        .expect("seek lm_head");
     file.write_all(raw_bytes).expect("escribir bloques Q8_0");
     file.sync_all().expect("sync");
-    println!("✅ 247.9 MB de pesos Q8_0 reales grabados exitosamente en offset {}!", abs_offset);
+    println!(
+        "✅ 247.9 MB de pesos Q8_0 reales grabados exitosamente en offset {}!",
+        abs_offset
+    );
 }

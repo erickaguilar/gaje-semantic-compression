@@ -211,12 +211,9 @@ impl GenomicTrainerCore {
             }
             let input = &seq[0..seq.len() - 1];
             let target = &seq[1..seq.len()];
-            match self.train_step(model, input, target, 1) {
-                Ok(loss) => {
-                    total += loss;
-                    count += 1;
-                }
-                Err(_) => {}
+            if let Ok(loss) = self.train_step(model, input, target, 1) {
+                total += loss;
+                count += 1;
             }
         }
         if count > 0 {

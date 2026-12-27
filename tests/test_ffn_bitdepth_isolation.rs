@@ -103,9 +103,13 @@ mod tests {
         let path4 = "models/production/qwen2_5_0_5b.gaje";
         let path2 = "models/qwen2_5_0_5b_q2_0.flat";
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("🧬 GAJE HELIX — MATRIZ DE AISLAMIENTO: FFN 3-BIT VS ATENCIÓN VS FFN Q4");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
 
         let reader4 = GajeFlatFileReader::open(path4).expect("Open Q4");
         let reader2 = GajeFlatFileReader::open(path2).expect("Open Q2");
@@ -115,7 +119,10 @@ mod tests {
         let token_ids: Vec<usize> = tokens_u32.into_iter().map(|t| t as usize).collect();
         let n_tokens = token_ids.len();
 
-        println!("📝 Corpus de prueba: {} tokens autoregresivos continuos.", n_tokens);
+        println!(
+            "📝 Corpus de prueba: {} tokens autoregresivos continuos.",
+            n_tokens
+        );
 
         // 1. Control Q4_0 (Base de Verdad Techo)
         println!("\n[1/5] Ejecutando Control C: Q4_0 Puro (Techo de Verdad)...");
@@ -138,7 +145,10 @@ mod tests {
         // 2. Variante B: Attn Q4 + FFN Q2 (Baseline V2)
         // 3. Variante D: Attn Q2 + FFN Q4 (Aislamiento: ¿Es la atención Q2 o el FFN el culpable?)
         // 4. Variante A: Attn Q4 + FFN 3-bit (Test de umbral de producto)
-        let variants: Vec<(&str, Box<dyn Fn(&mut _impl::nn::llm::GenomicLLM, &_impl::nn::llm::GenomicLLM)>)> = vec![
+        let variants: Vec<(
+            &str,
+            Box<dyn Fn(&mut _impl::nn::llm::GenomicLLM, &_impl::nn::llm::GenomicLLM)>,
+        )> = vec![
             (
                 "Pure Q2_0 (Piso)",
                 Box::new(|_cand, _ctrl| {
@@ -224,9 +234,13 @@ mod tests {
             ("Pos 50+ (Deep)", 50.min(n_tokens)..n_tokens),
         ];
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 1: SIMILARIDAD COSENO EN CUERPO (CAPA 10) POR VENTANA TEMPORAL");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
         print!("{:<38}", "Configuración");
         for (w_name, _) in windows {
             print!(" | {:<16}", w_name);
@@ -249,9 +263,13 @@ mod tests {
             println!(" | {:<10.4}", median(l10));
         }
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 2: SIMILARIDAD COSENO EN SALIDA FINAL (CAPA 23) POR VENTANA TEMPORAL");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
         print!("{:<38}", "Configuración");
         for (w_name, _) in windows {
             print!(" | {:<16}", w_name);
@@ -274,9 +292,13 @@ mod tests {
             println!(" | {:<10.4}", median(l23));
         }
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 3: PERFIL COMPLETO POR CAPA (MEDIANA EN CONTEXTO POS >= 5)");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
         print!("{:<38}", "Configuración");
         for &l in &key_layers {
             print!(" | L{:<4}", l);
@@ -297,13 +319,23 @@ mod tests {
             println!();
         }
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 4: CONCLUSIÓN DE AISLAMIENTO Y VIABILIDAD DE 3-BIT");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
         let sc_med_a_l10 = median(&results[3].layer_sc[10]);
         let sc_med_d_l10 = median(&results[2].layer_sc[10]);
-        println!("• Var D (Attn Q2 + FFN Q4): Mediana L10 = {:.4}", sc_med_d_l10);
-        println!("• Var A (Attn Q4 + FFN 3b): Mediana L10 = {:.4}", sc_med_a_l10);
+        println!(
+            "• Var D (Attn Q2 + FFN Q4): Mediana L10 = {:.4}",
+            sc_med_d_l10
+        );
+        println!(
+            "• Var A (Attn Q4 + FFN 3b): Mediana L10 = {:.4}",
+            sc_med_a_l10
+        );
         if sc_med_a_l10 >= 0.85 {
             println!("✅ RESULTADO: FFN a 3-bit es VIABLE (Sc >= 0.85). Justifica el desarrollo de formato Q3_0.");
         } else if sc_med_a_l10 >= 0.60 {
@@ -311,6 +343,8 @@ mod tests {
         } else {
             println!("❌ RESULTADO: FFN a 3-bit INSUFICIENTE (Sc < 0.60). Demuestra empíricamente que Q4_0 es el piso real.");
         }
-        println!("==================================================================================\n");
+        println!(
+            "==================================================================================\n"
+        );
     }
 }

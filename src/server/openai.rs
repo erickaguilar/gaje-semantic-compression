@@ -118,7 +118,11 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-fn json_response(status: u16, body: Value, extra_headers: &[(&str, &str)]) -> Response<std::io::Cursor<Vec<u8>>> {
+fn json_response(
+    status: u16,
+    body: Value,
+    extra_headers: &[(&str, &str)],
+) -> Response<std::io::Cursor<Vec<u8>>> {
     let mut resp = Response::from_string(body.to_string()).with_status_code(StatusCode(status));
     resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
     resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
@@ -141,7 +145,10 @@ pub fn check_bearer_auth(request: &Request, expected_key: Option<&str>) -> bool 
     for header in request.headers() {
         if header.field.equiv("Authorization") {
             let val = header.value.as_str().trim();
-            if let Some(token) = val.strip_prefix("Bearer ").or_else(|| val.strip_prefix("bearer ")) {
+            if let Some(token) = val
+                .strip_prefix("Bearer ")
+                .or_else(|| val.strip_prefix("bearer "))
+            {
                 return token.trim() == expected;
             }
         }
@@ -281,12 +288,8 @@ pub fn handle_chat_completions(
         (Vec::new(), String::new())
     };
 
-    let use_memory = header_use_memory
-        || req
-            .gaje_memory
-            .as_ref()
-            .map(|m| m.enabled)
-            .unwrap_or(false);
+    let use_memory =
+        header_use_memory || req.gaje_memory.as_ref().map(|m| m.enabled).unwrap_or(false);
     let mem_threshold = req.gaje_memory.as_ref().and_then(|m| m.threshold);
 
     // Resolución soberana de plantilla (Zero Heuristics)
@@ -357,7 +360,8 @@ pub fn handle_chat_completions(
                 Header::from_bytes(&b"Content-Type"[..], &b"text/event-stream"[..]).unwrap(),
                 Header::from_bytes(&b"Cache-Control"[..], &b"no-cache"[..]).unwrap(),
                 Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
-                Header::from_bytes(&b"X-GAJE-Memory-Status"[..], mem_status_hdr.as_bytes()).unwrap(),
+                Header::from_bytes(&b"X-GAJE-Memory-Status"[..], mem_status_hdr.as_bytes())
+                    .unwrap(),
             ],
             reader,
             None,
@@ -483,7 +487,10 @@ pub fn handle_chat_completions(
                     }]
                 });
                 emitted_text = clean_full;
-                if tx.send(format!("data: {}\n\n", chunk).into_bytes()).is_err() {
+                if tx
+                    .send(format!("data: {}\n\n", chunk).into_bytes())
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -525,7 +532,9 @@ pub fn handle_chat_completions(
     for &tid in &prompt_tokens[..n_prompt - 1] {
         let _ = loaded.llm.forward_blocks_only(tid);
     }
-    let mut last_logits = loaded.llm.forward_core(prompt_tokens[n_prompt - 1], false)?;
+    let mut last_logits = loaded
+        .llm
+        .forward_core(prompt_tokens[n_prompt - 1], false)?;
 
     let mut generated_tokens = Vec::new();
     let mut seen_tokens: HashSet<usize> = HashSet::new();

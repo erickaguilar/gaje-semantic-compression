@@ -11,7 +11,10 @@ fn test_inspect_lm_head_and_logits() {
 
     // 1. Verificar metadata de lm_head en el flat reader
     let reader = GajeFlatFileReader::open(p).expect("abrir .gaje");
-    let entry = reader.tensor_map.get("lm_head").expect("lm_head debe existir");
+    let entry = reader
+        .tensor_map
+        .get("lm_head")
+        .expect("lm_head debe existir");
     println!("FlatTensorEntry para 'lm_head':");
     println!("   bit_depth: {}", entry.bit_depth);
     println!("   out_features: {}", entry.out_features);
@@ -20,7 +23,10 @@ fn test_inspect_lm_head_and_logits() {
     println!("   c_len: {} bytes (esperado: 0)", entry.c_len);
 
     assert_eq!(entry.bit_depth, 8, "bit_depth debe ser 8");
-    assert_eq!(entry.dna_len, 247_959_552, "dna_len debe ser exactamente 247,959,552 bytes");
+    assert_eq!(
+        entry.dna_len, 247_959_552,
+        "dna_len debe ser exactamente 247,959,552 bytes"
+    );
     assert_eq!(entry.c_len, 0, "c_len debe ser 0 para Q8_0");
 
     // 2. Cargar modelo y ejecutar forward de 1 token
@@ -49,5 +55,8 @@ fn test_inspect_lm_head_and_logits() {
     }
 
     // Verificar que el token dominante NO es [PAD151935]
-    assert_ne!(indexed[0].0, 151935, "El token dominante no debe ser PAD151935");
+    assert_ne!(
+        indexed[0].0, 151935,
+        "El token dominante no debe ser PAD151935"
+    );
 }

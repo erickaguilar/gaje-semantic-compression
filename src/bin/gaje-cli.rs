@@ -1768,10 +1768,9 @@ fn handle_distill(args: &DistillArgs) -> Result<(), Box<dyn std::error::Error + 
                 .or_else(|| val.get("answer"))
                 .and_then(|v| v.as_str());
 
-            if let (Some(prompt), Some(resp)) = (
-                val.get("prompt").and_then(|v| v.as_str()),
-                resp_opt,
-            ) {
+            if let (Some(prompt), Some(resp)) =
+                (val.get("prompt").and_then(|v| v.as_str()), resp_opt)
+            {
                 if let Some(cot) = cot_opt {
                     texts.push(format!(
                         "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n<think>\n{}\n</think>\n{}<|im_end|>",
@@ -1783,10 +1782,9 @@ fn handle_distill(args: &DistillArgs) -> Result<(), Box<dyn std::error::Error + 
                         prompt, resp
                     ));
                 }
-            } else if let (Some(inst), Some(resp)) = (
-                val.get("instruction").and_then(|v| v.as_str()),
-                resp_opt,
-            ) {
+            } else if let (Some(inst), Some(resp)) =
+                (val.get("instruction").and_then(|v| v.as_str()), resp_opt)
+            {
                 if let Some(cot) = cot_opt {
                     texts.push(format!(
                         "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n<think>\n{}\n</think>\n{}<|im_end|>",

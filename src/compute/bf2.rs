@@ -122,9 +122,13 @@ impl Bf2Matrix {
                         let angle = im.atan2(re);
                         let bits = if (0.0..std::f32::consts::FRAC_PI_2).contains(&angle) {
                             0b00 // Quadrant I: A (+1 + i)
-                        } else if (std::f32::consts::FRAC_PI_2..=std::f32::consts::PI).contains(&angle) {
+                        } else if (std::f32::consts::FRAC_PI_2..=std::f32::consts::PI)
+                            .contains(&angle)
+                        {
                             0b01 // Quadrant II: C (-1 + i)
-                        } else if (-std::f32::consts::PI..-std::f32::consts::FRAC_PI_2).contains(&angle) {
+                        } else if (-std::f32::consts::PI..-std::f32::consts::FRAC_PI_2)
+                            .contains(&angle)
+                        {
                             0b11 // Quadrant III: G (-1 - i)
                         } else {
                             0b10 // Quadrant IV: T (+1 - i)
@@ -163,12 +167,7 @@ impl Bf2Matrix {
 ///
 /// Se ejecuta una sola vez para el vector de entrada con coste $O(K)$ sumas/restas.
 #[inline(always)]
-pub fn prepare_complex_input(
-    real: &[f32],
-    imag: &[f32],
-    s_out: &mut [f32],
-    d_out: &mut [f32],
-) {
+pub fn prepare_complex_input(real: &[f32], imag: &[f32], s_out: &mut [f32], d_out: &mut [f32]) {
     let k = real.len();
     assert_eq!(imag.len(), k);
     assert_eq!(s_out.len(), k);

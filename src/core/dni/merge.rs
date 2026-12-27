@@ -34,9 +34,8 @@ impl DNIEngine {
                 if db_base_vec != db_mutant {
                     let mut db_base = db_base_vec;
                     let crossover_point = rng.gen_range(0..db_base.len());
-                    for j in crossover_point..db_base.len() {
-                        db_base[j] = db_mutant[j];
-                    }
+                    let len = db_base.len();
+                    db_base[crossover_point..].copy_from_slice(&db_mutant[crossover_point..len]);
                     l_base.database_mut().copy_from_slice(&db_base);
                 }
             }

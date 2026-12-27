@@ -121,7 +121,10 @@ pub fn run_server(
     println!("🚀 Escuchando en:         http://{}", addr);
     println!("📁 Directorio de Modelos: {:?}", config.models_dir);
     println!("🎨 Directorio Web UI:     {:?}", config.static_dir);
-    println!("🧵 Hilos de Inferencia:   {} (Rayon)", rayon::current_num_threads());
+    println!(
+        "🧵 Hilos de Inferencia:   {} (Rayon)",
+        rayon::current_num_threads()
+    );
     if config.chat_only {
         println!("📱 Modo:                  Móvil / Ultra-Ligero (--chat-only activo)");
     }
@@ -166,11 +169,12 @@ pub fn run_server(
                 let path = PathBuf::from(&model_to_load);
                 let (memory_threshold, memory_uses_whitening, memory_mu, memory_whitening_missing) =
                     crate::compute::island::configure_model_memory(&path, dim as usize);
-                let (memory, memory_dir) = crate::compute::island::IslandOrchestrator::load_paired_for_model(
-                    &path,
-                    dim,
-                    memory_threshold,
-                );
+                let (memory, memory_dir) =
+                    crate::compute::island::IslandOrchestrator::load_paired_for_model(
+                        &path,
+                        dim,
+                        memory_threshold,
+                    );
                 *active_model.write().unwrap() = Some(LoadedModel {
                     name,
                     path,
@@ -368,10 +372,16 @@ pub fn run_server(
                 let mut resp = Response::from_string(
                     serde_json::json!({
                         "error": "Payload excede el límite máximo de 8192 bytes"
-                    }).to_string()
-                ).with_status_code(StatusCode(400));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    })
+                    .to_string(),
+                )
+                .with_status_code(StatusCode(400));
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
@@ -380,34 +390,57 @@ pub fn run_server(
                 Ok(v) => v,
                 Err(_) => {
                     let mut resp = Response::from_string(
-                        serde_json::json!({ "error": "JSON malformado" }).to_string()
-                    ).with_status_code(StatusCode(400));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                        serde_json::json!({ "error": "JSON malformado" }).to_string(),
+                    )
+                    .with_status_code(StatusCode(400));
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
             };
 
-            let text = req_data.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let text = req_data
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
             if text.is_empty() {
                 let mut resp = Response::from_string(
-                    serde_json::json!({ "error": "El campo 'text' es obligatorio" }).to_string()
-                ).with_status_code(StatusCode(400));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    serde_json::json!({ "error": "El campo 'text' es obligatorio" }).to_string(),
+                )
+                .with_status_code(StatusCode(400));
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
 
             // T6: Anti path traversal
-            let raw_niche = req_data.get("niche").and_then(|v| v.as_str()).unwrap_or("auto");
+            let raw_niche = req_data
+                .get("niche")
+                .and_then(|v| v.as_str())
+                .unwrap_or("auto");
             if text.contains("..") || raw_niche.contains("..") {
                 let mut resp = Response::from_string(
-                    serde_json::json!({ "error": "Secuencia no permitida ('..') detectada" }).to_string()
-                ).with_status_code(StatusCode(400));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    serde_json::json!({ "error": "Secuencia no permitida ('..') detectada" })
+                        .to_string(),
+                )
+                .with_status_code(StatusCode(400));
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
@@ -423,8 +456,12 @@ pub fn run_server(
                             "error": "Nicho inválido. Valores permitidos: 'documental', 'episodic', 'conversational', 'auto'"
                         }).to_string()
                     ).with_status_code(StatusCode(400));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
@@ -437,8 +474,12 @@ pub fn run_server(
                     let mut resp = Response::from_string(
                         serde_json::json!({ "error": "No hay ningún modelo activo cargado en el servidor" }).to_string()
                     ).with_status_code(StatusCode(400));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
@@ -451,8 +492,12 @@ pub fn run_server(
                         "error": "El modelo activo requiere vector de blanqueamiento (.mu.bin) para proyectar recuerdos homogéneos y no fue encontrado. Operación cancelada para prevenir contaminación del espacio latente."
                     }).to_string()
                 ).with_status_code(StatusCode(400));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
@@ -464,8 +509,12 @@ pub fn run_server(
                     let mut resp = Response::from_string(
                         serde_json::json!({ "error": format!("Error extrayendo embedding: {}", e) }).to_string()
                     ).with_status_code(StatusCode(500));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
@@ -491,13 +540,18 @@ pub fn run_server(
             };
 
             let id = m.memory.generate_next_id();
-            m.memory.add_memory(target_niche, id, final_vector, text.to_string());
+            m.memory
+                .add_memory(target_niche, id, final_vector, text.to_string());
             if let Err(e) = m.memory.save_all(&m.memory_dir.to_string_lossy()) {
                 let mut resp = Response::from_string(
                     serde_json::json!({ "error": format!("Error persistiendo memoria en disco: {}", e) }).to_string()
                 ).with_status_code(StatusCode(500));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
@@ -513,9 +567,14 @@ pub fn run_server(
                 "total_facts": total_facts,
                 "text": text,
             });
-            let mut resp = Response::from_string(resp_json.to_string()).with_status_code(StatusCode(200));
-            resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-            resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+            let mut resp =
+                Response::from_string(resp_json.to_string()).with_status_code(StatusCode(200));
+            resp.add_header(
+                Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+            );
+            resp.add_header(
+                Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+            );
             let _ = req.respond(resp);
             continue;
         }
@@ -529,10 +588,15 @@ pub fn run_server(
                 Ok(v) => v,
                 Err(_) => {
                     let mut resp = Response::from_string(
-                        serde_json::json!({ "error": "JSON malformado" }).to_string()
-                    ).with_status_code(StatusCode(400));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                        serde_json::json!({ "error": "JSON malformado" }).to_string(),
+                    )
+                    .with_status_code(StatusCode(400));
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
@@ -542,23 +606,30 @@ pub fn run_server(
                 Some(id) => id,
                 None => {
                     let mut resp = Response::from_string(
-                        serde_json::json!({ "error": "El campo 'id' numérico es obligatorio" }).to_string()
-                    ).with_status_code(StatusCode(400));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                        serde_json::json!({ "error": "El campo 'id' numérico es obligatorio" })
+                            .to_string(),
+                    )
+                    .with_status_code(StatusCode(400));
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
             };
 
-            let niche_opt = req_data.get("niche").and_then(|v| v.as_str()).and_then(|s| {
-                match s.to_lowercase().as_str() {
+            let niche_opt = req_data
+                .get("niche")
+                .and_then(|v| v.as_str())
+                .and_then(|s| match s.to_lowercase().as_str() {
                     "documental" => Some(crate::compute::island::IslandNiche::Documental),
                     "episodic" => Some(crate::compute::island::IslandNiche::Episodic),
                     "conversational" => Some(crate::compute::island::IslandNiche::Conversational),
                     _ => None,
-                }
-            });
+                });
 
             let mut active_guard = active_model.write().unwrap();
             let m = match active_guard.as_mut() {
@@ -567,8 +638,12 @@ pub fn run_server(
                     let mut resp = Response::from_string(
                         serde_json::json!({ "error": "No hay ningún modelo activo cargado en el servidor" }).to_string()
                     ).with_status_code(StatusCode(400));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
@@ -577,10 +652,16 @@ pub fn run_server(
             let removed = m.memory.remove_memory(niche_opt, id);
             if !removed {
                 let mut resp = Response::from_string(
-                    serde_json::json!({ "error": format!("Recuerdo con id {} no encontrado", id) }).to_string()
-                ).with_status_code(StatusCode(404));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    serde_json::json!({ "error": format!("Recuerdo con id {} no encontrado", id) })
+                        .to_string(),
+                )
+                .with_status_code(StatusCode(404));
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
@@ -589,8 +670,12 @@ pub fn run_server(
                 let mut resp = Response::from_string(
                     serde_json::json!({ "error": format!("Error persistiendo memoria tras borrado: {}", e) }).to_string()
                 ).with_status_code(StatusCode(500));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
@@ -605,9 +690,14 @@ pub fn run_server(
                 "id": id,
                 "total_facts": total_facts,
             });
-            let mut resp = Response::from_string(resp_json.to_string()).with_status_code(StatusCode(200));
-            resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-            resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+            let mut resp =
+                Response::from_string(resp_json.to_string()).with_status_code(StatusCode(200));
+            resp.add_header(
+                Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+            );
+            resp.add_header(
+                Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+            );
             let _ = req.respond(resp);
             continue;
         }
@@ -624,17 +714,25 @@ pub fn run_server(
                     Ok(v) => v,
                     Err(_) => {
                         let mut resp = Response::from_string(
-                            serde_json::json!({ "error": "JSON malformado" }).to_string()
-                        ).with_status_code(StatusCode(400));
-                        resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                        resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                            serde_json::json!({ "error": "JSON malformado" }).to_string(),
+                        )
+                        .with_status_code(StatusCode(400));
+                        resp.add_header(
+                            Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
+                                .unwrap(),
+                        );
+                        resp.add_header(
+                            Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..])
+                                .unwrap(),
+                        );
                         let _ = req.respond(resp);
                         continue;
                     }
                 }
             };
 
-            let dedup_threshold = req_data.get("dedup_threshold")
+            let dedup_threshold = req_data
+                .get("dedup_threshold")
                 .and_then(|v| v.as_f64())
                 .map(|f| f as f32)
                 .unwrap_or(0.97);
@@ -643,8 +741,12 @@ pub fn run_server(
                 let mut resp = Response::from_string(
                     serde_json::json!({ "error": "El threshold de consolidación debe estar en el rango [0.5, 1.0]" }).to_string()
                 ).with_status_code(StatusCode(400));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
@@ -656,8 +758,12 @@ pub fn run_server(
                     let mut resp = Response::from_string(
                         serde_json::json!({ "error": "No hay ningún modelo activo cargado en el servidor" }).to_string()
                     ).with_status_code(StatusCode(400));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
@@ -668,8 +774,12 @@ pub fn run_server(
                 let mut resp = Response::from_string(
                     serde_json::json!({ "error": format!("Error persistiendo memoria tras consolidación: {}", e) }).to_string()
                 ).with_status_code(StatusCode(500));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
@@ -690,9 +800,14 @@ pub fn run_server(
                     "total_documental_entries": stats.total_documental_entries,
                 }
             });
-            let mut resp = Response::from_string(resp_json.to_string()).with_status_code(StatusCode(200));
-            resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-            resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+            let mut resp =
+                Response::from_string(resp_json.to_string()).with_status_code(StatusCode(200));
+            resp.add_header(
+                Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+            );
+            resp.add_header(
+                Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+            );
             let _ = req.respond(resp);
             continue;
         }
@@ -706,10 +821,16 @@ pub fn run_server(
                 let mut resp = Response::from_string(
                     serde_json::json!({
                         "error": "Payload excede el límite máximo de 8192 bytes"
-                    }).to_string()
-                ).with_status_code(StatusCode(400));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    })
+                    .to_string(),
+                )
+                .with_status_code(StatusCode(400));
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
@@ -718,10 +839,15 @@ pub fn run_server(
                 Ok(v) => v,
                 Err(_) => {
                     let mut resp = Response::from_string(
-                        serde_json::json!({ "error": "JSON malformado" }).to_string()
-                    ).with_status_code(StatusCode(400));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                        serde_json::json!({ "error": "JSON malformado" }).to_string(),
+                    )
+                    .with_status_code(StatusCode(400));
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
@@ -735,25 +861,38 @@ pub fn run_server(
                 .trim();
             if text.is_empty() {
                 let mut resp = Response::from_string(
-                    serde_json::json!({ "error": "El campo 'text' o 'query' es obligatorio" }).to_string()
-                ).with_status_code(StatusCode(400));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    serde_json::json!({ "error": "El campo 'text' o 'query' es obligatorio" })
+                        .to_string(),
+                )
+                .with_status_code(StatusCode(400));
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
 
             if text.contains("..") {
                 let mut resp = Response::from_string(
-                    serde_json::json!({ "error": "Secuencia no permitida ('..') detectada" }).to_string()
-                ).with_status_code(StatusCode(400));
-                resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    serde_json::json!({ "error": "Secuencia no permitida ('..') detectada" })
+                        .to_string(),
+                )
+                .with_status_code(StatusCode(400));
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                );
+                resp.add_header(
+                    Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                );
                 let _ = req.respond(resp);
                 continue;
             }
 
-            let top_k = req_data.get("top_k")
+            let top_k = req_data
+                .get("top_k")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(5)
                 .clamp(1, 20) as usize;
@@ -767,8 +906,12 @@ pub fn run_server(
                     let mut resp = Response::from_string(
                         serde_json::json!({ "error": "No hay ningún modelo activo cargado en el servidor" }).to_string()
                     ).with_status_code(StatusCode(400));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
@@ -781,8 +924,12 @@ pub fn run_server(
                     let mut resp = Response::from_string(
                         serde_json::json!({ "error": format!("Error extrayendo embedding: {}", e) }).to_string()
                     ).with_status_code(StatusCode(500));
-                    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-                    resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+                    resp.add_header(
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+                    );
+                    resp.add_header(
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    );
                     let _ = req.respond(resp);
                     continue;
                 }
@@ -807,7 +954,8 @@ pub fn run_server(
             };
 
             let all_matches = m.memory.retrieve_context(&query_vec, top_k);
-            let filtered_matches: Vec<_> = all_matches.into_iter()
+            let filtered_matches: Vec<_> = all_matches
+                .into_iter()
                 .filter(|m_item| {
                     if let Some(target) = niche_filter {
                         if target != "auto" && !target.is_empty() {
@@ -835,9 +983,14 @@ pub fn run_server(
                 "results": &filtered_matches,
                 "whitened": m.memory_uses_whitening && !m.memory_whitening_missing,
             });
-            let mut resp = Response::from_string(resp_json.to_string()).with_status_code(StatusCode(200));
-            resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
-            resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap());
+            let mut resp =
+                Response::from_string(resp_json.to_string()).with_status_code(StatusCode(200));
+            resp.add_header(
+                Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+            );
+            resp.add_header(
+                Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+            );
             let _ = req.respond(resp);
             continue;
         }
@@ -865,13 +1018,21 @@ pub fn run_server(
                             .to_string_lossy()
                             .to_string();
                         let dim = llm.dim() as u32;
-                        let (memory_threshold, memory_uses_whitening, memory_mu, memory_whitening_missing) =
-                            crate::compute::island::configure_model_memory(&model_path, dim as usize);
-                        let (memory, memory_dir) = crate::compute::island::IslandOrchestrator::load_paired_for_model(
-                            &model_path,
-                            dim,
+                        let (
                             memory_threshold,
+                            memory_uses_whitening,
+                            memory_mu,
+                            memory_whitening_missing,
+                        ) = crate::compute::island::configure_model_memory(
+                            &model_path,
+                            dim as usize,
                         );
+                        let (memory, memory_dir) =
+                            crate::compute::island::IslandOrchestrator::load_paired_for_model(
+                                &model_path,
+                                dim,
+                                memory_threshold,
+                            );
                         {
                             let mut guard = active_model.write().unwrap();
                             let old = guard.take();
@@ -983,10 +1144,7 @@ pub fn run_server(
         {
             let mut guard = active_model.write().unwrap();
             if let Some(ref mut loaded) = *guard {
-                let _ = streaming::handle_chat_stream_request(
-                    request,
-                    loaded,
-                );
+                let _ = streaming::handle_chat_stream_request(request, loaded);
             } else {
                 let err_json =
                     serde_json::json!({ "error": "No hay ningún modelo cargado en el servidor." });

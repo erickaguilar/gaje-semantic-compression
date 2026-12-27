@@ -1,0 +1,103 @@
+name: WASM SIMD128 Build & Verification
+
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - 'src/wasm.rs'
+      - 'src/compute/**'
+      - 'src/io/**'
+      - 'src/nn/**'
+      - 'Cargo.toml'
+      - '.github/workflows/wasm-build.yml'
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'src/wasm.rs'
+      - 'src/compute/**'
+      - 'src/io/**'
+      - 'src/nn/**'
+      - 'Cargo.toml'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  MAX_WASM_BYTES: 768000 # 750 KiB budget
+
+permissions:
+  contents: read
+
+jobs:
+  build-wasm:
+    name: Build & Verify _impl_bg.wasm (SIMD128)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Rust toolchain with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm-simd128
+
+      - name: Install wasm-pack & binaryen (wasm-opt)
+        run: |
+          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+          sudo apt-get update && sudo apt-get install -y binaryen
+
+      - name: Build WebAssembly bundle with SIMD128
+        env:
+          RUSTFLAGS: "-C target-feature=+simd128"
+        run: |
+          wasm-pack build --target web --release --out-dir pkg/wasm -- --no-default-features --features wasm
+
+      - name: Optimize _impl_bg.wasm with wasm-opt -O3 --enable-simd
+        run: |
+          wasm-opt -O3 --enable-simd pkg/wasm/_impl_bg.wasm -o pkg/wasm/_impl_bg.wasm
+
+      - name: Verify WASM binary size budget (< 750 KB)
+        run: |
+          SIZE=$(stat -c%s pkg/wasm/_impl_bg.wasm)
+          echo "Compiled _impl_bg.wasm size: ${SIZE} bytes (budget: ${MAX_WASM_BYTES} bytes)"
+          if [ "$SIZE" -gt "$MAX_WASM_BYTES" ]; then
+            echo "::error::_impl_bg.wasm exceeds 750 KB budget (${SIZE} > ${MAX_WASM_BYTES})"
+            exit 1
+          fi
+
+      - name: Setup Node.js for WASM smoke validation
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Smoke validate WASM module exports
+        run: |
+          node -e "
+            const fs = require('fs');
+            const bytes = fs.readFileSync('pkg/wasm/_impl_bg.wasm');
+            if (!WebAssembly.validate(bytes)) {
+              console.error('WebAssembly.validate failed');
+              process.exit(1);
+            }
+            const mod = new WebAssembly.Module(bytes);
+            const exportsList = WebAssembly.Module.exports(mod).map(e => e.name);
+            console.log('Validated WASM module with', exportsList.length, 'exports');
+            if (exportsList.length === 0) process.exit(1);
+          "
+
+      - name: Upload WASM bundle artifact for gaje-web-ui sync
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaje-wasm-simd128-bundle
+          path: |
+            pkg/wasm/_impl.js
+            pkg/wasm/_impl.d.ts
+            pkg/wasm/_impl_bg.wasm
+            pkg/wasm/_impl_bg.wasm.d.ts
+          retention-days: 30

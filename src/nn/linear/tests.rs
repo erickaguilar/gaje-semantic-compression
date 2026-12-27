@@ -689,8 +689,12 @@ fn test_bitnet_i2_s_linear_forward_and_get_row() {
     let out = linear.forward_core(input.clone(), None, false).unwrap();
     assert_eq!(out.len(), 2);
 
-    let expected0: f32 = (0..32).map(|k| blocks[0].dequantize_weight(k) * input[k]).sum();
-    let expected1: f32 = (0..32).map(|k| blocks[1].dequantize_weight(k) * input[k]).sum();
+    let expected0: f32 = (0..32)
+        .map(|k| blocks[0].dequantize_weight(k) * input[k])
+        .sum();
+    let expected1: f32 = (0..32)
+        .map(|k| blocks[1].dequantize_weight(k) * input[k])
+        .sum();
     assert!((out[0] - expected0).abs() < 1e-4);
     assert!((out[1] - expected1).abs() < 1e-4);
 

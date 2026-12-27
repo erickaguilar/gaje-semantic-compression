@@ -79,12 +79,8 @@ impl FasorialState {
     /// - `delta_tau`: Paso de profundidad de capa (típicamente $1.0 / L$).
     /// - `kinetic_grad`: Derivada del operador cinético $\hat{T}'(\mathbf{v})$ (frecuencia / difusión no local).
     /// - `potential_grad`: Derivada del operador potencial $\hat{V}'(\mathbf{u})$ (pozo atractor FFN / paisaje semántico).
-    pub fn symplectic_step<F, G>(
-        &mut self,
-        delta_tau: f32,
-        kinetic_grad: F,
-        potential_grad: G,
-    ) where
+    pub fn symplectic_step<F, G>(&mut self, delta_tau: f32, kinetic_grad: F, potential_grad: G)
+    where
         F: Fn(&[f32], &mut [f32]),
         G: Fn(&[f32], &mut [f32]),
     {

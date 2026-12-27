@@ -5,9 +5,7 @@
 //! - Recursos MCP: `gmem://status` y `gmem://niches/{niche}`
 //! - Modo puente HTTP (`--server-url`) y modo autónomo embebido zero-copy (`--model <ruta.gaje>`)
 
-use crate::compute::island::{
-    configure_model_memory, IslandNiche, IslandOrchestrator,
-};
+use crate::compute::island::{configure_model_memory, IslandNiche, IslandOrchestrator};
 use crate::nn::repl::load_model_and_tokenizer;
 use crate::server::LoadedModel;
 use serde::{Deserialize, Serialize};
@@ -91,8 +89,12 @@ pub fn run_mcp_server_with_options(
     let mut backend = if let Some(m_path) = model_path {
         eprintln!("🧬 [GAJE MCP] Iniciando en modo autónomo embebido (zero-copy)...");
         eprintln!("📦 [GAJE MCP] Cargando organismo: {}", m_path);
-        let (llm, tokenizer) = load_model_and_tokenizer(m_path)
-            .map_err(|e| format!("Error cargando modelo '{}' para MCP embebido: {}", m_path, e))?;
+        let (llm, tokenizer) = load_model_and_tokenizer(m_path).map_err(|e| {
+            format!(
+                "Error cargando modelo '{}' para MCP embebido: {}",
+                m_path, e
+            )
+        })?;
         let path = PathBuf::from(m_path);
         let name = path
             .file_name()
@@ -193,9 +195,7 @@ pub fn run_mcp_server_with_options(
             "resources/list" => handle_resources_list(req_id),
             "resources/templates/list" => handle_resource_templates_list(req_id),
             "resources/read" => handle_resources_read(req_id, req.params, &backend),
-            other => {
-                JsonRpcResponse::error(req_id, -32601, format!("Method not found: {}", other))
-            }
+            other => JsonRpcResponse::error(req_id, -32601, format!("Method not found: {}", other)),
         };
 
         let out = serde_json::to_string(&response)? + "\n";
@@ -405,7 +405,9 @@ fn handle_resources_read(
         .and_then(|u| u.as_str())
     {
         Some(u) => u,
-        None => return JsonRpcResponse::error(id, -32602, "Missing 'uri' in resources/read params"),
+        None => {
+            return JsonRpcResponse::error(id, -32602, "Missing 'uri' in resources/read params")
+        }
     };
 
     if uri == "gmem://status" {
@@ -430,7 +432,10 @@ fn handle_resources_read(
             return JsonRpcResponse::error(
                 id,
                 -32602,
-                format!("Unknown niche '{}'. Expected episodic, documental, or conversational.", niche_name),
+                format!(
+                    "Unknown niche '{}'. Expected episodic, documental, or conversational.",
+                    niche_name
+                ),
             );
         }
         let payload = match build_niche_entries_json(backend, Some(niche_name), 0, 500) {
@@ -452,7 +457,11 @@ fn handle_resources_read(
     JsonRpcResponse::error(id, -32602, format!("Resource not found: {}", uri))
 }
 
-fn handle_tools_call(id: Value, params: Option<Value>, backend: &mut McpBackend) -> JsonRpcResponse {
+fn handle_tools_call(
+    id: Value,
+    params: Option<Value>,
+    backend: &mut McpBackend,
+) -> JsonRpcResponse {
     let params_val = match params {
         Some(p) => p,
         None => return JsonRpcResponse::error(id, -32602, "Missing params"),
@@ -514,12 +523,21 @@ fn persist_embedded(loaded: &mut LoadedModel) -> bool {
     loaded.memory.save_all(&dir_str).is_ok()
 }
 
-fn http_get_json(agent: &ureq::Agent, base_url: &str, path: &str, id: &Value) -> Result<Value, JsonRpcResponse> {
+fn http_get_json(
+    agent: &ureq::Agent,
+    base_url: &str,
+    path: &str,
+    id: &Value,
+) -> Result<Value, JsonRpcResponse> {
     let url = format!("{}{}", base_url, path);
     match agent.get(&url).call() {
         Ok(resp) => {
             let s = resp.into_string().map_err(|e| {
-                JsonRpcResponse::error(id.clone(), -32603, format!("Error leyendo respuesta: {}", e))
+                JsonRpcResponse::error(
+                    id.clone(),
+                    -32603,
+                    format!("Error leyendo respuesta: {}", e),
+                )
             })?;
             serde_json::from_str(&s).map_err(|e| {
                 JsonRpcResponse::error(id.clone(), -32603, format!("JSON inválido de GAJE: {}", e))
@@ -695,12 +713,10 @@ fn call_gmem_query(id: Value, arguments: Value, backend: &mut McpBackend) -> Jso
                 Err(e) => return JsonRpcResponse::error(id, -32603, e),
             };
             let filter_niche = niche_str.and_then(IslandNiche::from_str);
-            let results = loaded.memory.retrieve_context_hybrid(
-                query_str,
-                &qvec,
-                top_k.max(1),
-                filter_niche,
-            );
+            let results =
+                loaded
+                    .memory
+                    .retrieve_context_hybrid(query_str, &qvec, top_k.max(1), filter_niche);
             *last_query_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
             let mut formatted = format!(
@@ -858,13 +874,7 @@ fn call_gmem_store(id: Value, arguments: Value, backend: &mut McpBackend) -> Jso
         .and_then(|t| t.as_str())
     {
         Some(t) if !t.trim().is_empty() => t,
-        _ => {
-            return JsonRpcResponse::error(
-                id,
-                -32602,
-                "Missing required string argument 'text'",
-            )
-        }
+        _ => return JsonRpcResponse::error(id, -32602, "Missing required string argument 'text'"),
     };
 
     let niche_str = arguments
@@ -1000,8 +1010,14 @@ fn call_gmem_store(id: Value, arguments: Value, backend: &mut McpBackend) -> Jso
 
 fn call_gmem_list(id: Value, arguments: Value, backend: &McpBackend) -> JsonRpcResponse {
     let niche_filter = arguments.get("niche").and_then(|n| n.as_str());
-    let offset = arguments.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let limit = arguments.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+    let offset = arguments
+        .get("offset")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as usize;
+    let limit = arguments
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(50) as usize;
 
     let payload = match build_niche_entries_json(backend, niche_filter, offset, limit) {
         Ok(v) => v,
@@ -1027,11 +1043,7 @@ fn call_gmem_delete(id: Value, arguments: Value, backend: &mut McpBackend) -> Js
     let target_id = match arguments.get("id").and_then(|v| v.as_u64()) {
         Some(v) => v,
         None => {
-            return JsonRpcResponse::error(
-                id,
-                -32602,
-                "Missing required integer argument 'id'",
-            )
+            return JsonRpcResponse::error(id, -32602, "Missing required integer argument 'id'")
         }
     };
     let niche_str = arguments.get("niche").and_then(|n| n.as_str());

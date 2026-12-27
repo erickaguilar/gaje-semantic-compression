@@ -132,6 +132,29 @@ pub fn get_loaded_memory_info(
         .map(|e| e.text.clone())
         .collect();
 
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    for e in memory.documental.entries.iter().take(25) {
+        entries.push(json!({
+            "id": e.id,
+            "niche": "documental",
+            "text": e.text,
+        }));
+    }
+    for e in memory.episodic.entries.iter().take(15) {
+        entries.push(json!({
+            "id": e.id,
+            "niche": "episodic",
+            "text": e.text,
+        }));
+    }
+    for e in memory.conversational.entries.iter().take(10) {
+        entries.push(json!({
+            "id": e.id,
+            "niche": "conversational",
+            "text": e.text,
+        }));
+    }
+
     json!({
         "status": if total > 0 { "connected" } else { "empty" },
         "dim": memory.dim,
@@ -154,7 +177,8 @@ pub fn get_loaded_memory_info(
             { "name": "conversational", "count": conv_count, "threshold": memory.episodic_min_sim }
         ],
         "niche_weights": memory.niche_weights,
-        "sample_facts": sample_facts
+        "sample_facts": sample_facts,
+        "entries": entries
     })
 }
 

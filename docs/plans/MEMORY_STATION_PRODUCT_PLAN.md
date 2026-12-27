@@ -82,7 +82,7 @@ Para evitar la contaminación del contexto por hechos espurios o el bloqueo acci
    - Tanto el umbral de entrada (`top_sim >= threshold`) como la brecha de entropía ($\Delta_{\text{top}} = S_1 - S_2 \ge \text{entropy\_gap\_threshold}$) se computan ordenando internamente las similitudes puras en orden descendente. Esto garantiza que $S_1$ sea siempre el máximo real del conjunto y que $\Delta_{\text{top}} \ge 0$, evitando que un hecho con menor similitud pero elevado peso de nicho genere deltas artificialmente negativas o un rechazo prematuro de candidatos afines.
 
 ### 3.6 Empaquetado
-- Fase 0: `cargo-deb` (`.deb`) + `tar.gz` + guía Termux/APK. Fuente ofrecida por AGPL-3.0.
+- Fase 0: `cargo-deb` (`.deb`) + `tar.gz` + guía Termux/APK bajo licencia `Apache-2.0` (incluyendo `LICENSE` y `NOTICE`).
 - Fuera de MVP: estático musl (fricción `tokenizers`/`wgpu`), `.rpm`, AppImage.
 
 ---

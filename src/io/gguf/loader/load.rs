@@ -113,11 +113,7 @@ impl GGUFLoader {
         let has_mixed_low_prec = self.reader.tensors.values().any(|info| {
             matches!(
                 info.tensor_type,
-                GGMLType::Q4_0
-                    | GGMLType::Q4_1
-                    | GGMLType::Q5_0
-                    | GGMLType::Q5_1
-                    | GGMLType::Q4_K
+                GGMLType::Q4_0 | GGMLType::Q4_1 | GGMLType::Q5_0 | GGMLType::Q5_1 | GGMLType::Q4_K
             )
         });
 
@@ -185,10 +181,38 @@ impl GGUFLoader {
             let v_name = format!("{}attn_v.weight", p);
             let o_name = format!("{}attn_output.weight", p);
 
-            let q_bits = self.effective_layer_bit_depth(&q_name, i, config.n_blocks, false, has_mixed_low_prec, opts);
-            let k_bits = self.effective_layer_bit_depth(&k_name, i, config.n_blocks, false, has_mixed_low_prec, opts);
-            let v_bits = self.effective_layer_bit_depth(&v_name, i, config.n_blocks, true, has_mixed_low_prec, opts);
-            let o_bits = self.effective_layer_bit_depth(&o_name, i, config.n_blocks, false, has_mixed_low_prec, opts);
+            let q_bits = self.effective_layer_bit_depth(
+                &q_name,
+                i,
+                config.n_blocks,
+                false,
+                has_mixed_low_prec,
+                opts,
+            );
+            let k_bits = self.effective_layer_bit_depth(
+                &k_name,
+                i,
+                config.n_blocks,
+                false,
+                has_mixed_low_prec,
+                opts,
+            );
+            let v_bits = self.effective_layer_bit_depth(
+                &v_name,
+                i,
+                config.n_blocks,
+                true,
+                has_mixed_low_prec,
+                opts,
+            );
+            let o_bits = self.effective_layer_bit_depth(
+                &o_name,
+                i,
+                config.n_blocks,
+                false,
+                has_mixed_low_prec,
+                opts,
+            );
 
             let q_gen = self.genomize_tensor(
                 &q_name,
@@ -240,11 +264,34 @@ impl GGUFLoader {
             let up_name = format!("{}ffn_up.weight", p);
             let down_name = format!("{}ffn_down.weight", p);
 
-            let gate_bits = self.effective_layer_bit_depth(&gate_name, i, config.n_blocks, false, has_mixed_low_prec, opts);
-            let up_bits = self.effective_layer_bit_depth(&up_name, i, config.n_blocks, false, has_mixed_low_prec, opts);
-            let down_bits = self.effective_layer_bit_depth(&down_name, i, config.n_blocks, true, has_mixed_low_prec, opts);
+            let gate_bits = self.effective_layer_bit_depth(
+                &gate_name,
+                i,
+                config.n_blocks,
+                false,
+                has_mixed_low_prec,
+                opts,
+            );
+            let up_bits = self.effective_layer_bit_depth(
+                &up_name,
+                i,
+                config.n_blocks,
+                false,
+                has_mixed_low_prec,
+                opts,
+            );
+            let down_bits = self.effective_layer_bit_depth(
+                &down_name,
+                i,
+                config.n_blocks,
+                true,
+                has_mixed_low_prec,
+                opts,
+            );
 
-            for b in [q_bits, k_bits, v_bits, o_bits, gate_bits, up_bits, down_bits] {
+            for b in [
+                q_bits, k_bits, v_bits, o_bits, gate_bits, up_bits, down_bits,
+            ] {
                 if b > bit_depth {
                     preserved_count += 1;
                 }
@@ -283,8 +330,22 @@ impl GGUFLoader {
 
             if opts.collect_report {
                 let specs: [(&str, &str, &crate::nn::GenomicLinear, bool, usize, usize); 7] = [
-                    (&q_name, "attn_q", &q_gen, config.config.unpermute_weights, config.n_head, head_dim),
-                    (&k_name, "attn_k", &k_gen, config.config.unpermute_weights, config.n_head_kv, head_dim),
+                    (
+                        &q_name,
+                        "attn_q",
+                        &q_gen,
+                        config.config.unpermute_weights,
+                        config.n_head,
+                        head_dim,
+                    ),
+                    (
+                        &k_name,
+                        "attn_k",
+                        &k_gen,
+                        config.config.unpermute_weights,
+                        config.n_head_kv,
+                        head_dim,
+                    ),
                     (&v_name, "attn_v", &v_gen, false, 0, 0),
                     (&o_name, "attn_o", &o_gen, false, 0, 0),
                     (&gate_name, "ffn_gate", &gate_gen, false, 0, 0),
@@ -309,7 +370,8 @@ impl GGUFLoader {
 
             let attn_norm = self.load_f32_tensor(&format!("{}attn_norm.weight", p))?;
             let ffn_norm = self.load_f32_tensor(&format!("{}ffn_norm.weight", p))?;
-            let attn_sub_norm = self.load_f32_tensor_optional(&format!("{}attn_sub_norm.weight", p));
+            let attn_sub_norm =
+                self.load_f32_tensor_optional(&format!("{}attn_sub_norm.weight", p));
             let ffn_sub_norm = self.load_f32_tensor_optional(&format!("{}ffn_sub_norm.weight", p));
             let attn = GenomicAttention::new(
                 config.n_head,
@@ -350,13 +412,17 @@ impl GGUFLoader {
         }
 
         let lm_head = if has_output_weight {
-            let default_lm_bit = if opts.preserve_high_prec && self.tensor_is_high_prec_source("output.weight") {
-                8
-            } else {
-                bit_depth
-            };
+            let default_lm_bit =
+                if opts.preserve_high_prec && self.tensor_is_high_prec_source("output.weight") {
+                    8
+                } else {
+                    bit_depth
+                };
             let lm_bit = lm_head_bit_depth.unwrap_or(default_lm_bit);
-            println!("   • Genomizando cabezal de salida (lm_head) con {} bits...", lm_bit);
+            println!(
+                "   • Genomizando cabezal de salida (lm_head) con {} bits...",
+                lm_bit
+            );
             let lm_head_bias = self.load_f32_tensor_optional("output.bias");
             let lm = self.genomize_tensor(
                 "output.weight",
@@ -387,7 +453,10 @@ impl GGUFLoader {
             // Tied Weights: si lm_head_bit_depth difiere de embd_bit_depth, genomizar lm_head independientemente
             if let Some(lm_bit) = lm_head_bit_depth {
                 if lm_bit != embd_bit_depth {
-                    println!("   • Tied weights detectado: creando lm_head dedicado con {} bits...", lm_bit);
+                    println!(
+                        "   • Tied weights detectado: creando lm_head dedicado con {} bits...",
+                        lm_bit
+                    );
                     self.genomize_tensor(
                         "token_embd.weight",
                         block_size,

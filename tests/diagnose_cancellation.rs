@@ -49,7 +49,9 @@ mod tests {
 
     #[inline(always)]
     fn percentile(sorted: &[f32], p: f32) -> f32 {
-        if sorted.is_empty() { return 0.0; }
+        if sorted.is_empty() {
+            return 0.0;
+        }
         let idx = ((sorted.len() - 1) as f32 * p).round() as usize;
         sorted[idx.min(sorted.len() - 1)]
     }
@@ -59,9 +61,13 @@ mod tests {
         let path4 = "models/production/qwen2_5_0_5b.gaje";
         let path2 = "models/qwen2_5_0_5b_q2_0.flat";
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("🧬 GAJE HELIX — Diagnostico Global de Cancelacion y Cirugia de Capas");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
 
         let reader4 = GajeFlatFileReader::open(path4).expect("Open Q4");
         let reader2 = GajeFlatFileReader::open(path2).expect("Open Q2");
@@ -87,7 +93,10 @@ mod tests {
         println!("   • m_surg21_23:   Cirugia Capas 21-23 (Q2_0 con Capas 21, 22, 23 en Q4_0)");
 
         let target_tokens = 500; // Muestra estadistica robusta (>30x grados de libertad)
-        println!("\n⏳ Procesando corpus multi-prompt (Meta: {} tokens)...", target_tokens);
+        println!(
+            "\n⏳ Procesando corpus multi-prompt (Meta: {} tokens)...",
+            target_tokens
+        );
 
         let n_layers = 24;
 
@@ -162,18 +171,30 @@ mod tests {
             }
 
             total_tokens += n_tok;
-            println!("   • Prompt {:02}: {:3} tokens | Total acumulado: {:4}/{}", prompt_idx + 1, n_tok, total_tokens, target_tokens);
+            println!(
+                "   • Prompt {:02}: {:3} tokens | Total acumulado: {:4}/{}",
+                prompt_idx + 1,
+                n_tok,
+                total_tokens,
+                target_tokens
+            );
             prompt_idx += 1;
         }
 
         let n_samples = cos_hout_q4_q2[0].len();
-        println!("\n✅ Analisis completado sobre N = {} tokens i.i.d.\n", n_samples);
+        println!(
+            "\n✅ Analisis completado sobre N = {} tokens i.i.d.\n",
+            n_samples
+        );
 
         // =========================================================================
         // TABLA 1: Perfil de Cancelacion a lo largo de las 24 Capas
         // =========================================================================
         println!("==================================================================================================");
-        println!("TABLA 1: Perfil Global de Dinamica de Cancelacion por Capa (N = {})", n_samples);
+        println!(
+            "TABLA 1: Perfil Global de Dinamica de Cancelacion por Capa (N = {})",
+            n_samples
+        );
         println!("==================================================================================================");
         println!("Capa | cos(h,Δ) Q4       | cos(h,Δ) Q2       | θ_Δ Q4 (deg) | θ_Δ Q2 (deg) | ||Δ||/||h|| Q4/Q2 | S_c(h_out Q4, Q2)");
         println!("--------------------------------------------------------------------------------------------------");
@@ -181,13 +202,20 @@ mod tests {
         for l in 0..n_layers {
             let mean_c4 = cos_hin_d4[l].iter().sum::<f32>() / n_samples as f32;
             let mean_c2 = cos_hin_d2[l].iter().sum::<f32>() / n_samples as f32;
-            let mean_th4_deg = (theta_d4[l].iter().sum::<f32>() / n_samples as f32) * (180.0 / std::f32::consts::PI);
-            let mean_th2_deg = (theta_d2[l].iter().sum::<f32>() / n_samples as f32) * (180.0 / std::f32::consts::PI);
+            let mean_th4_deg = (theta_d4[l].iter().sum::<f32>() / n_samples as f32)
+                * (180.0 / std::f32::consts::PI);
+            let mean_th2_deg = (theta_d2[l].iter().sum::<f32>() / n_samples as f32)
+                * (180.0 / std::f32::consts::PI);
             let mean_rn4 = ratio_norm_d4[l].iter().sum::<f32>() / n_samples as f32;
             let mean_rn2 = ratio_norm_d2[l].iter().sum::<f32>() / n_samples as f32;
 
             let mean_sc = cos_hout_q4_q2[l].iter().sum::<f32>() / n_samples as f32;
-            let std_sc = (cos_hout_q4_q2[l].iter().map(|x| (x - mean_sc).powi(2)).sum::<f32>() / n_samples as f32).sqrt();
+            let std_sc = (cos_hout_q4_q2[l]
+                .iter()
+                .map(|x| (x - mean_sc).powi(2))
+                .sum::<f32>()
+                / n_samples as f32)
+                .sqrt();
 
             let flag = if l == 2 {
                 " <-- Bifurcacion de ganancia"
@@ -215,7 +243,8 @@ mod tests {
             vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
             let mean = vals.iter().sum::<f32>() / vals.len() as f32;
-            let std = (vals.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / vals.len() as f32).sqrt();
+            let std =
+                (vals.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / vals.len() as f32).sqrt();
             let min = vals[0];
             let max = *vals.last().unwrap();
             let p5 = percentile(&vals, 0.05);
@@ -244,20 +273,37 @@ mod tests {
         let layers_corr = [21, 22, 23];
         println!("Matriz de Correlacion de Pearson r(Sc_i, Sc_j):");
         print!("     ");
-        for &l in &layers_corr { print!("   Capa {:02}", l); }
+        for &l in &layers_corr {
+            print!("   Capa {:02}", l);
+        }
         println!();
 
-        let mean_scs: Vec<f32> = layers_corr.iter().map(|&l| cos_hout_q4_q2[l].iter().sum::<f32>() / n_samples as f32).collect();
-        let std_scs: Vec<f32> = layers_corr.iter().enumerate().map(|(idx, &l)| {
-            (cos_hout_q4_q2[l].iter().map(|x| (x - mean_scs[idx]).powi(2)).sum::<f32>() / n_samples as f32).sqrt()
-        }).collect();
+        let mean_scs: Vec<f32> = layers_corr
+            .iter()
+            .map(|&l| cos_hout_q4_q2[l].iter().sum::<f32>() / n_samples as f32)
+            .collect();
+        let std_scs: Vec<f32> = layers_corr
+            .iter()
+            .enumerate()
+            .map(|(idx, &l)| {
+                (cos_hout_q4_q2[l]
+                    .iter()
+                    .map(|x| (x - mean_scs[idx]).powi(2))
+                    .sum::<f32>()
+                    / n_samples as f32)
+                    .sqrt()
+            })
+            .collect();
 
         for (i, &l1) in layers_corr.iter().enumerate() {
             print!("Capa {:02}:", l1);
             for (j, &l2) in layers_corr.iter().enumerate() {
-                let cov: f32 = cos_hout_q4_q2[l1].iter().zip(&cos_hout_q4_q2[l2])
+                let cov: f32 = cos_hout_q4_q2[l1]
+                    .iter()
+                    .zip(&cos_hout_q4_q2[l2])
                     .map(|(&x, &y)| (x - mean_scs[i]) * (y - mean_scs[j]))
-                    .sum::<f32>() / n_samples as f32;
+                    .sum::<f32>()
+                    / n_samples as f32;
                 let r = cov / (std_scs[i] * std_scs[j]).max(1e-12);
                 print!("     {:6.3}", r);
             }
@@ -275,13 +321,28 @@ mod tests {
 
         for &l in &[20, 21, 22, 23] {
             let sc_q2_mean = cos_hout_q4_q2[l].iter().sum::<f32>() / n_samples as f32;
-            let sc_q2_std = (cos_hout_q4_q2[l].iter().map(|x| (x - sc_q2_mean).powi(2)).sum::<f32>() / n_samples as f32).sqrt();
+            let sc_q2_std = (cos_hout_q4_q2[l]
+                .iter()
+                .map(|x| (x - sc_q2_mean).powi(2))
+                .sum::<f32>()
+                / n_samples as f32)
+                .sqrt();
 
             let sc_s21_mean = cos_surg21[l].iter().sum::<f32>() / n_samples as f32;
-            let sc_s21_std = (cos_surg21[l].iter().map(|x| (x - sc_s21_mean).powi(2)).sum::<f32>() / n_samples as f32).sqrt();
+            let sc_s21_std = (cos_surg21[l]
+                .iter()
+                .map(|x| (x - sc_s21_mean).powi(2))
+                .sum::<f32>()
+                / n_samples as f32)
+                .sqrt();
 
             let sc_s23_mean = cos_surg21_23[l].iter().sum::<f32>() / n_samples as f32;
-            let sc_s23_std = (cos_surg21_23[l].iter().map(|x| (x - sc_s23_mean).powi(2)).sum::<f32>() / n_samples as f32).sqrt();
+            let sc_s23_std = (cos_surg21_23[l]
+                .iter()
+                .map(|x| (x - sc_s23_mean).powi(2))
+                .sum::<f32>()
+                / n_samples as f32)
+                .sqrt();
 
             println!("{:02}   | {:6.4} ± {:6.4}   | {:6.4} ± {:6.4}    | {:6.4} ± {:6.4}       | Δ_21 = {:+6.4} | Δ_23 = {:+6.4}",
                 l, sc_q2_mean, sc_q2_std, sc_s21_mean, sc_s21_std, sc_s23_mean, sc_s23_std,

@@ -2,7 +2,7 @@
 
 [![Version](https://img.shields.io/badge/version-1.7.4--alpha_Helix_Ecosystem-purple)](docs/meta/EMPIRICAL_TRUTH_STATE.md)
 [![Engine](https://img.shields.io/badge/Engine-Pure_Rust_PyO3_WASM-orange.svg)](src/)
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Format](https://img.shields.io/badge/Format-Zero--Copy_GAJE_mmap-brightgreen.svg)](docs/plans/UNIFIED_GAJE_ADAPTIVE_FORMAT_PLAN.md)
 [![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Models%20Hub-yellow)](https://huggingface.co/eaguilar/gaje-models)
 [![Language: English](https://img.shields.io/badge/Language-English-blue.svg)](README.en.md)
@@ -290,7 +290,7 @@ El rendimiento y la estabilidad están validados formalmente para organismos de 
 ---
 
 ## ⚖️ Licencia y Gobernanza
-Licenciado bajo la **GNU Affero General Public License v3.0 (AGPL-3.0)**. Ver [LICENSE](LICENSE) para más información.
+Licenciado bajo la **Apache License, Version 2.0 (`Apache-2.0`)**. Ver [LICENSE](LICENSE), [NOTICE](NOTICE) y la estrategia de gobernanza hacia la Linux Foundation en [docs/meta/LICENSING_STRATEGY.md](docs/meta/LICENSING_STRATEGY.md).
 
 ---
 *Protocolo GAJE-Flow v1.7.4-alpha (Silver Adult) — Hacia la Soberanía de la Inferencia de Ultra-Alta Densidad.*

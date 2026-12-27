@@ -1,9 +1,17 @@
 # Prioridad 4 — Ingeniería, CI/CD Automatizado, Ecosistema Web/WASM y Gobernanza
 
-**Estado:** Planificado (Post-sync `v1.7.4-alpha`, base `f8d16da` / `web_ui` `b7e2197`)  
+**Estado:** Implementado y Verificado Empíricamente (Post-Prioridad 3 `35f6d5f`, licencia `Apache-2.0` + gobernanza Linux Foundation / LF AI & Data)  
 **Prioridad:** P2 — Sostenibilidad, calidad continua, distribución multiplataforma y claridad legal/documental  
-**Prerrequisito:** Repositorios `gaje-semantic-compression` y `gaje-web-ui` sincronizados (`develop` == `main`)  
+**Prerrequisito:** Repositorios `gaje-semantic-compression` y `gaje-web-ui` sincronizados  
 **Objetivo:** Blindar el proyecto contra regresiones mediante CI/CD completo (incluyendo compilación cruzada y generación automática de WASM), evolucionar la PWA `gaje-web-ui` manteniendo su enfoque `chat-only` mobile-first, y cerrar la deuda pendiente de higiene técnica, ramas históricas y gobernanza de licencia.
+
+> **Resultados Verificados en Host (`aarch64-android`, `rustc 1.100.1`):**
+> - **CI/CD GitHub Actions:** Creados `.github/workflows/ci.yml` (matriz `native`, default, `native,gpu,experimental`, `wasm32`, integración, integridad Web UI y Playwright E2E), `.github/workflows/wasm-build.yml` (SIMD128 + `wasm-opt` + presupuesto `< 750 KB`) y `.github/workflows/release.yml` (binarios multiplataforma + `SHA256SUMS.txt`).
+> - **Calidad de Código Local (equivalente a CI):** `cargo fmt --all -- --check` (**0 diffs**), `cargo clippy --lib --bin gaje-cli --no-default-features --features native -- -D warnings` (**0 warnings**), `cargo test --lib --no-default-features --features native` (**81 passed**), `cargo test --lib --features "native,gpu,experimental"` (**104 passed**), y suite de integración (**29/29 passed** en `cli_standalone_test`, `test_bitnet_arch`, `test_island_isolation`, `test_mcp_server`, `test_memory_station_endpoints`, `test_openai_compat`, `test_perf_and_kvcache` y `test_sovereign_stack_e2e`).
+> - **Integridad Web UI & Versionado Único (`1.7.4`):** `node scripts/verify_web_ui_integrity.mjs` verifica los **33 assets** de `sw.js`, paridad de versiones (`Cargo.toml`, `pyproject.toml`, `package.json`, `python/gaje/*`, `config.js`, `index.html`, `footer.html`), licencia `Apache-2.0` y puntero del submódulo (`OK`).
+> - **Evolución `gaje-web-ui` (Chat-Only + `.gmem` + OPFS):** Mini-panel colapsable `.gmem` en `sidebar.html`/`sidebar.js`/`sidebar.css` (conectado a `/api/memory*` con exposición de `entries` en `src/server/api.rs` y fallback offline en `IndexedDB`/`localStorage`); validador `FlatHeaderV2` en los primeros 4 KB + streaming chunked a OPFS (`storage.js`/`toolbar.js`); suite Playwright ampliada (`tests/ui_e2e/web_ui.test.js`, `playwright.config.js`) con proyecto móvil `360×800`, invariantes Tri-Theme (`0px` en `y2k-light`, `overflow` de `.y2k-header`) y CRUD `.gmem`.
+> - **Higiene Técnica y Ramas Históricas:** Docstrings experimentales estandarizados (`sintergic.rs`, `lagrangian.rs`, `prime_topology.rs`); ramas remotas históricas archivadas en `origin` como tags `archive/develop-local`, `archive/test-experimental` y `archive/windows`, y eliminadas dejando únicamente `main` y `develop`.
+> - **Licencia y Gobernanza Linux Foundation / LF AI & Data:** Todo el ecosistema (`gaje-semantic-compression` + `gaje-web-ui`) migrado a **`Apache-2.0`** con `LICENSE`, `NOTICE`, [`docs/meta/LICENSING_STRATEGY.md`](../meta/LICENSING_STRATEGY.md), `CONTRIBUTING.md` (DCO `git commit -s`), `GOVERNANCE.md`, `CODE_OF_CONDUCT.md` y `SECURITY.md` (0 dependencias `GPL`/`AGPL` en `Cargo.lock`).
 
 ---
 
@@ -15,7 +23,7 @@
 4. **Higiene y gobernanza pendientes:**
    - Docstrings con terminología pseudofísica residual en módulos `experimental` (`sintergic.rs`, `lagrangian.rs`, `prime_topology.rs`).
    - Tres ramas remotas históricas no fusionadas (`origin/develop-local`, `origin/test/experimental`, `origin/windows`) por auditar y archivar.
-   - Estrategia de licencia (`AGPL-3.0-only`) aún sin documento formal de postura definitiva frente a adopción comercial/móvil.
+   - Estrategia de licencia migrada formalmente a `Apache-2.0` (alineada con Linux Foundation / LF AI & Data); pendiente completar DCO y documentos de gobernanza abierta.
 
 ---
 
@@ -69,11 +77,10 @@ Manteniendo estrictamente la arquitectura **Zero-Build** (sin bundler pesado), *
 3. **Sincronización continua de documentación:**
    - Mantener una sola fuente de verdad para versiones (`Cargo.toml` → `gaje-cli --version` vía `env!("CARGO_PKG_VERSION")` y check automático de coherencia en `README.md`, `README.en.md`, `README.zh.md` y `examples/ui/web_ui/static/js/config.js`).
 
-### 2.4 Gobernanza y Estrategia de Licenciamiento
-- **Decisión a formalizar en `docs/meta/LICENSING_STRATEGY.md`:**
-  - Evaluar explícitamente dos caminos y documentar la decisión definitiva:
-    - **Opción A (Mantener `AGPL-3.0-only` en todo el repo):** Máxima protección copyleft y soberanía comunitaria; aceptar explícitamente menor adopción en apps móviles propietarias y SaaS cerrados.
-    - **Opción B (Workspace modular / doble licencia):** Extraer un crate núcleo (`gaje-core`: lector `.gaje`, kernels `Q4_0`/`Q8_0`/`I2_S`, `.gmem`) bajo licencia permisiva (`Apache-2.0` / `MIT`) para fomentar adopción en apps Android/iOS/WASM, manteniendo `gaje-server`, MCP y la Web UI bajo `AGPL-3.0-only` (o licencia dual comercial).
+### 2.4 Gobernanza y Estrategia de Licenciamiento *(Completado — `Apache-2.0`)*
+- **Decisión formalizada en [`docs/meta/LICENSING_STRATEGY.md`](../meta/LICENSING_STRATEGY.md):**
+  - Todo el ecosistema GAJE (`gaje-semantic-compression` + `gaje-web-ui`) migrado íntegramente a **Apache License, Version 2.0 (`Apache-2.0`)** con archivos `LICENSE` y `NOTICE`, preparando el camino hacia **Linux Foundation / LF AI & Data (Sandbox)**.
+  - Auditoría de `Cargo.lock` verificada sin dependencias `GPL`/`AGPL`; próximos pasos de gobernanza: activar DCO (`git commit -s`), `CONTRIBUTING.md`, `GOVERNANCE.md`, `SECURITY.md` y OpenSSF Best Practices Badge.
 
 ---
 

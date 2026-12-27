@@ -85,9 +85,7 @@ impl GajeFlatFileReader {
         // En Android / ARM evitamos el bucle de toque forzado de páginas (page-touching),
         // ya que satura la memoria ZRAM/page-cache y provoca que el LMKD liquide el proceso por OOM.
         #[cfg(any(target_os = "android", target_arch = "aarch64"))]
-        {
-            return;
-        }
+        {}
 
         #[cfg(not(any(target_os = "android", target_arch = "aarch64")))]
         {
@@ -266,11 +264,20 @@ impl GajeFlatFileReader {
             4 => {
                 if centroids.is_empty() {
                     let ptr = dna_bytes.as_ptr() as *const crate::io::header::Q4_0Block;
-                    let count = dna_bytes.len() / std::mem::size_of::<crate::io::header::Q4_0Block>();
-                    crate::nn::linear::WeightStorage::from_q4_0_slice(self.source.clone(), ptr, count)
+                    let count =
+                        dna_bytes.len() / std::mem::size_of::<crate::io::header::Q4_0Block>();
+                    crate::nn::linear::WeightStorage::from_q4_0_slice(
+                        self.source.clone(),
+                        ptr,
+                        count,
+                    )
                 } else {
                     let ptr = dna_bytes.as_ptr();
-                    crate::nn::linear::WeightStorage::from_4bit_slice(self.source.clone(), ptr, dna_bytes.len())
+                    crate::nn::linear::WeightStorage::from_4bit_slice(
+                        self.source.clone(),
+                        ptr,
+                        dna_bytes.len(),
+                    )
                 }
             }
             8 => {
@@ -281,11 +288,20 @@ impl GajeFlatFileReader {
             2 => {
                 if centroids.is_empty() {
                     let ptr = dna_bytes.as_ptr() as *const crate::io::header::Q2_0Block;
-                    let count = dna_bytes.len() / std::mem::size_of::<crate::io::header::Q2_0Block>();
-                    crate::nn::linear::WeightStorage::from_q2_0_slice(self.source.clone(), ptr, count)
+                    let count =
+                        dna_bytes.len() / std::mem::size_of::<crate::io::header::Q2_0Block>();
+                    crate::nn::linear::WeightStorage::from_q2_0_slice(
+                        self.source.clone(),
+                        ptr,
+                        count,
+                    )
                 } else {
                     let ptr = dna_bytes.as_ptr();
-                    crate::nn::linear::WeightStorage::from_2bit_slice(self.source.clone(), ptr, dna_bytes.len())
+                    crate::nn::linear::WeightStorage::from_2bit_slice(
+                        self.source.clone(),
+                        ptr,
+                        dna_bytes.len(),
+                    )
                 }
             }
             1 => {
@@ -300,7 +316,11 @@ impl GajeFlatFileReader {
             }
             _ => {
                 let ptr = dna_bytes.as_ptr();
-                crate::nn::linear::WeightStorage::from_2bit_slice(self.source.clone(), ptr, dna_bytes.len())
+                crate::nn::linear::WeightStorage::from_2bit_slice(
+                    self.source.clone(),
+                    ptr,
+                    dna_bytes.len(),
+                )
             }
         };
 
@@ -461,8 +481,7 @@ impl GajeFlatFileReader {
                     Some(self.get_f32_slice(sub_entry.dna_off, sub_entry.dna_len));
             }
             if let Some(sub_entry) = self.tensor_map.get(&format!("{}ffn_sub_norm", p)) {
-                block.ffn_sub_norm =
-                    Some(self.get_f32_slice(sub_entry.dna_off, sub_entry.dna_len));
+                block.ffn_sub_norm = Some(self.get_f32_slice(sub_entry.dna_off, sub_entry.dna_len));
             }
             blocks.push(block);
         }

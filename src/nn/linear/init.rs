@@ -234,7 +234,9 @@ impl GenomicLinear {
 
     pub fn empty() -> Self {
         GenomicLinear {
-            weight_db: WeightDatabase::GenomicF32(crate::nn::linear::storage::WeightBuffer::from(Vec::new())),
+            weight_db: WeightDatabase::GenomicF32(crate::nn::linear::storage::WeightBuffer::from(
+                Vec::new(),
+            )),
             epi_strands: Arc::new(Vec::new()),
             tri_strands: Arc::new(Vec::new()),
             epi_cols: Arc::new(Vec::new()),

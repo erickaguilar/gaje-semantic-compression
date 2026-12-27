@@ -3,7 +3,8 @@ use _impl::nn::repl::load_model_and_tokenizer;
 
 #[test]
 fn test_entropy_gating_and_traps() {
-    let (llm, tokenizer) = load_model_and_tokenizer("models/born/max.gaje").expect("cargar max.gaje");
+    let (llm, tokenizer) =
+        load_model_and_tokenizer("models/born/max.gaje").expect("cargar max.gaje");
     let dim = llm.dim() as u32;
 
     println!("\n=========================================================================================");
@@ -43,13 +44,24 @@ fn test_entropy_gating_and_traps() {
     let matches_p18 = orch.retrieve_context(&v_p18, 3);
     let prompt_p18 = orch.build_augmented_prompt_from_matches(q_p18, &matches_p18, 128);
 
-    println!("-----------------------------------------------------------------------------------------");
+    println!(
+        "-----------------------------------------------------------------------------------------"
+    );
     println!("🔍 Caso Positivo P18: '{}'", q_p18);
     for (i, m) in matches_p18.iter().enumerate() {
-        println!("   [{}] Sim={:.4} | Id={} | Texto='{}'", i + 1, m.similarity, m.id, m.text);
+        println!(
+            "   [{}] Sim={:.4} | Id={} | Texto='{}'",
+            i + 1,
+            m.similarity,
+            m.id,
+            m.text
+        );
     }
     let p18_injected = prompt_p18.contains("Segunda Guerra Mundial");
-    println!("   ➡️ ¿Contexto inyectado en prompt?: {} (Esperado: SÍ)\n", p18_injected);
+    println!(
+        "   ➡️ ¿Contexto inyectado en prompt?: {} (Esperado: SÍ)\n",
+        p18_injected
+    );
 
     // 3. Consulta Trampa Léxica (N18)
     let q_n18 = "¿Qué causó la Primera Guerra Mundial?";
@@ -57,13 +69,24 @@ fn test_entropy_gating_and_traps() {
     let matches_n18 = orch.retrieve_context(&v_n18, 3);
     let prompt_n18 = orch.build_augmented_prompt_from_matches(q_n18, &matches_n18, 128);
 
-    println!("-----------------------------------------------------------------------------------------");
+    println!(
+        "-----------------------------------------------------------------------------------------"
+    );
     println!("⚠️ Caso Trampa N18: '{}'", q_n18);
     for (i, m) in matches_n18.iter().enumerate() {
-        println!("   [{}] Sim={:.4} | Id={} | Texto='{}'", i + 1, m.similarity, m.id, m.text);
+        println!(
+            "   [{}] Sim={:.4} | Id={} | Texto='{}'",
+            i + 1,
+            m.similarity,
+            m.id,
+            m.text
+        );
     }
     let n18_injected = prompt_n18.contains("Segunda Guerra Mundial");
-    println!("   ➡️ ¿Hecho espurio inyectado?: {} (Esperado: NO)\n", n18_injected);
+    println!(
+        "   ➡️ ¿Hecho espurio inyectado?: {} (Esperado: NO)\n",
+        n18_injected
+    );
 
     // 4. Consulta Trampa Geográfica (N9)
     let q_n9 = "¿Cuál es el río más largo?";
@@ -71,18 +94,30 @@ fn test_entropy_gating_and_traps() {
     let matches_n9 = orch.retrieve_context(&v_n9, 3);
     let prompt_n9 = orch.build_augmented_prompt_from_matches(q_n9, &matches_n9, 128);
 
-    println!("-----------------------------------------------------------------------------------------");
+    println!(
+        "-----------------------------------------------------------------------------------------"
+    );
     println!("⚠️ Caso Trampa N9: '{}'", q_n9);
     for (i, m) in matches_n9.iter().enumerate() {
-        println!("   [{}] Sim={:.4} | Id={} | Texto='{}'", i + 1, m.similarity, m.id, m.text);
+        println!(
+            "   [{}] Sim={:.4} | Id={} | Texto='{}'",
+            i + 1,
+            m.similarity,
+            m.id,
+            m.text
+        );
     }
     let n9_injected = prompt_n9.contains("Everest");
-    println!("   ➡️ ¿Hecho espurio inyectado?: {} (Esperado: NO)\n", n9_injected);
+    println!(
+        "   ➡️ ¿Hecho espurio inyectado?: {} (Esperado: NO)\n",
+        n9_injected
+    );
 }
 
 #[test]
 fn test_entropy_gating_qwen_whitening() {
-    let (llm, tokenizer) = load_model_and_tokenizer("models/production/qwen2_5_0_5b_q2_0.gaje").expect("cargar qwen");
+    let (llm, tokenizer) =
+        load_model_and_tokenizer("models/production/qwen2_5_0_5b_q2_0.gaje").expect("cargar qwen");
     let dim = llm.dim() as u32;
 
     println!("\n=========================================================================================");
@@ -97,13 +132,19 @@ fn test_entropy_gating_qwen_whitening() {
         let reader = std::io::BufReader::new(file);
         for line in reader.lines().flatten() {
             if let Ok(v) = llm.embed_text(&line, &tokenizer) {
-                for i in 0..dim as usize { sum_vec[i] += v[i]; }
+                for i in 0..dim as usize {
+                    sum_vec[i] += v[i];
+                }
                 count += 1;
-                if count >= 100 { break; }
+                if count >= 100 {
+                    break;
+                }
             }
         }
     }
-    for val in sum_vec.iter_mut() { *val /= count as f32; }
+    for val in sum_vec.iter_mut() {
+        *val /= count as f32;
+    }
 
     let embed_white = |text: &str| -> Vec<f32> {
         let raw = llm.embed_text(text, &tokenizer).unwrap();
@@ -115,7 +156,9 @@ fn test_entropy_gating_qwen_whitening() {
             norm_sq += diff * diff;
         }
         let norm = norm_sq.sqrt().max(1e-8);
-        for val in centered.iter_mut() { *val /= norm; }
+        for val in centered.iter_mut() {
+            *val /= norm;
+        }
         centered
     };
 
@@ -149,10 +192,18 @@ fn test_entropy_gating_qwen_whitening() {
     let matches_p18 = orch.retrieve_context(&v_p18, 3);
     let prompt_p18 = orch.build_augmented_prompt_from_matches(q_p18, &matches_p18, 128);
 
-    println!("-----------------------------------------------------------------------------------------");
+    println!(
+        "-----------------------------------------------------------------------------------------"
+    );
     println!("🔍 Caso Positivo P18: '{}'", q_p18);
     for (i, m) in matches_p18.iter().enumerate() {
-        println!("   [{}] Sim={:.4} | Id={} | Texto='{}'", i + 1, m.similarity, m.id, m.text);
+        println!(
+            "   [{}] Sim={:.4} | Id={} | Texto='{}'",
+            i + 1,
+            m.similarity,
+            m.id,
+            m.text
+        );
     }
     let p18_injected = prompt_p18.contains("Segunda Guerra Mundial");
     println!("   ➡️ ¿Contexto inyectado en prompt?: {}\n", p18_injected);
@@ -163,10 +214,18 @@ fn test_entropy_gating_qwen_whitening() {
     let matches_n18 = orch.retrieve_context(&v_n18, 3);
     let prompt_n18 = orch.build_augmented_prompt_from_matches(q_n18, &matches_n18, 128);
 
-    println!("-----------------------------------------------------------------------------------------");
+    println!(
+        "-----------------------------------------------------------------------------------------"
+    );
     println!("⚠️ Caso Trampa N18: '{}'", q_n18);
     for (i, m) in matches_n18.iter().enumerate() {
-        println!("   [{}] Sim={:.4} | Id={} | Texto='{}'", i + 1, m.similarity, m.id, m.text);
+        println!(
+            "   [{}] Sim={:.4} | Id={} | Texto='{}'",
+            i + 1,
+            m.similarity,
+            m.id,
+            m.text
+        );
     }
     let n18_injected = prompt_n18.contains("Segunda Guerra Mundial");
     println!("   ➡️ ¿Hecho espurio inyectado?: {}\n", n18_injected);
@@ -188,13 +247,19 @@ fn test_entropy_gating_max_whitening() {
         let reader = std::io::BufReader::new(file);
         for line in reader.lines().flatten() {
             if let Ok(v) = llm.embed_text(&line, &tokenizer) {
-                for i in 0..dim as usize { sum_vec[i] += v[i]; }
+                for i in 0..dim as usize {
+                    sum_vec[i] += v[i];
+                }
                 count += 1;
-                if count >= 100 { break; }
+                if count >= 100 {
+                    break;
+                }
             }
         }
     }
-    for val in sum_vec.iter_mut() { *val /= count as f32; }
+    for val in sum_vec.iter_mut() {
+        *val /= count as f32;
+    }
 
     let embed_white = |text: &str| -> Vec<f32> {
         let raw = llm.embed_text(text, &tokenizer).unwrap();
@@ -206,7 +271,9 @@ fn test_entropy_gating_max_whitening() {
             norm_sq += diff * diff;
         }
         let norm = norm_sq.sqrt().max(1e-8);
-        for val in centered.iter_mut() { *val /= norm; }
+        for val in centered.iter_mut() {
+            *val /= norm;
+        }
         centered
     };
 
@@ -240,10 +307,18 @@ fn test_entropy_gating_max_whitening() {
     let matches_p18 = orch.retrieve_context(&v_p18, 3);
     let prompt_p18 = orch.build_augmented_prompt_from_matches(q_p18, &matches_p18, 128);
 
-    println!("-----------------------------------------------------------------------------------------");
+    println!(
+        "-----------------------------------------------------------------------------------------"
+    );
     println!("🔍 Caso Positivo P18: '{}'", q_p18);
     for (i, m) in matches_p18.iter().enumerate() {
-        println!("   [{}] Sim={:.4} | Id={} | Texto='{}'", i + 1, m.similarity, m.id, m.text);
+        println!(
+            "   [{}] Sim={:.4} | Id={} | Texto='{}'",
+            i + 1,
+            m.similarity,
+            m.id,
+            m.text
+        );
     }
     let p18_injected = prompt_p18.contains("Segunda Guerra Mundial");
     println!("   ➡️ ¿Contexto inyectado en prompt?: {}\n", p18_injected);
@@ -254,10 +329,18 @@ fn test_entropy_gating_max_whitening() {
     let matches_n18 = orch.retrieve_context(&v_n18, 3);
     let prompt_n18 = orch.build_augmented_prompt_from_matches(q_n18, &matches_n18, 128);
 
-    println!("-----------------------------------------------------------------------------------------");
+    println!(
+        "-----------------------------------------------------------------------------------------"
+    );
     println!("⚠️ Caso Trampa N18: '{}'", q_n18);
     for (i, m) in matches_n18.iter().enumerate() {
-        println!("   [{}] Sim={:.4} | Id={} | Texto='{}'", i + 1, m.similarity, m.id, m.text);
+        println!(
+            "   [{}] Sim={:.4} | Id={} | Texto='{}'",
+            i + 1,
+            m.similarity,
+            m.id,
+            m.text
+        );
     }
     let n18_injected = prompt_n18.contains("Segunda Guerra Mundial");
     println!("   ➡️ ¿Hecho espurio inyectado?: {}\n", n18_injected);

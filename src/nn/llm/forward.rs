@@ -40,9 +40,7 @@ impl GenomicLLM {
         tokenizer: &crate::core::tokenizer::GajeTokenizer,
         idf_map: Option<&std::collections::HashMap<String, f32>>,
     ) -> Result<Vec<f32>, String> {
-        let tokens_u32 = tokenizer
-            .encode(text, false)
-            .map_err(|e| e.to_string())?;
+        let tokens_u32 = tokenizer.encode(text, false).map_err(|e| e.to_string())?;
 
         let stop_tokens = tokenizer.get_stop_tokens();
         let dim = self.dim();
@@ -54,12 +52,56 @@ impl GenomicLLM {
                 || w.chars().all(|c| !c.is_alphanumeric())
                 || matches!(
                     w,
-                    "de" | "la" | "el" | "en" | "es" | "y" | "a" | "un" | "una" | "unos" | "unas"
-                        | "con" | "por" | "para" | "que" | "del" | "los" | "las" | "al" | "lo"
-                        | "su" | "sus" | "se" | "no" | "si" | "como" | "pero" | "o" | "u"
-                        | "the" | "is" | "of" | "and" | "in" | "to" | "an" | "or" | "on" | "at"
-                        | "for" | "it" | "this" | "that" | "with" | "by" | "from" | "as" | "be"
-                        | "are" | "was" | "were"
+                    "de" | "la"
+                        | "el"
+                        | "en"
+                        | "es"
+                        | "y"
+                        | "a"
+                        | "un"
+                        | "una"
+                        | "unos"
+                        | "unas"
+                        | "con"
+                        | "por"
+                        | "para"
+                        | "que"
+                        | "del"
+                        | "los"
+                        | "las"
+                        | "al"
+                        | "lo"
+                        | "su"
+                        | "sus"
+                        | "se"
+                        | "no"
+                        | "si"
+                        | "como"
+                        | "pero"
+                        | "o"
+                        | "u"
+                        | "the"
+                        | "is"
+                        | "of"
+                        | "and"
+                        | "in"
+                        | "to"
+                        | "an"
+                        | "or"
+                        | "on"
+                        | "at"
+                        | "for"
+                        | "it"
+                        | "this"
+                        | "that"
+                        | "with"
+                        | "by"
+                        | "from"
+                        | "as"
+                        | "be"
+                        | "are"
+                        | "was"
+                        | "were"
                 )
         };
 
@@ -74,7 +116,11 @@ impl GenomicLLM {
                 .unwrap_or_default()
                 .trim()
                 .to_lowercase();
-            let base_w = if is_stopword(&tok_str) { 0.10f32 } else { 1.0f32 };
+            let base_w = if is_stopword(&tok_str) {
+                0.10f32
+            } else {
+                1.0f32
+            };
             let idf_w = idf_map
                 .and_then(|m| m.get(&tok_str).copied())
                 .unwrap_or(1.0f32);
@@ -443,14 +489,19 @@ impl GenomicLLM {
             return Err("Prompt tokens cannot be empty".to_string());
         }
 
-        let cached_len = self.blocks.first().map(|b| b.attn.k_cache_len()).unwrap_or(0);
+        let cached_len = self
+            .blocks
+            .first()
+            .map(|b| b.attn.k_cache_len())
+            .unwrap_or(0);
         let lcp = if let Some(b0) = self.blocks.first() {
             let max_prefix = n_prompt
                 .saturating_sub(1)
                 .min(cached_len)
                 .min(b0.attn.cached_token_ids.len());
             let mut matched = 0usize;
-            while matched < max_prefix && b0.attn.cached_token_ids[matched] == prompt_tokens[matched]
+            while matched < max_prefix
+                && b0.attn.cached_token_ids[matched] == prompt_tokens[matched]
             {
                 matched += 1;
             }
@@ -1205,13 +1256,9 @@ impl GenomicLLM {
                 }
             }
 
-            let next_tok = crate::compute::sampling::sample_top_k_top_p(
-                &logits,
-                temperature,
-                top_k,
-                top_p,
-            )
-            .unwrap_or(0);
+            let next_tok =
+                crate::compute::sampling::sample_top_k_top_p(&logits, temperature, top_k, top_p)
+                    .unwrap_or(0);
 
             generated.push(next_tok);
 

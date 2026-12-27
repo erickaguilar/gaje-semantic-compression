@@ -734,13 +734,13 @@ impl GpuComputePipelines {
                     buf
                 }
             } else {
-                let buf = Arc::new(device.create_buffer_init(
-                    &wgpu::util::BufferInitDescriptor {
+                let buf = Arc::new(
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("Cached GEMV Q4_0 Weights"),
                         contents: raw_bytes,
                         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                    },
-                ));
+                    }),
+                );
                 cache.insert(weights_key, (buf.clone(), rows, cols));
                 buf
             }

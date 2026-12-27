@@ -115,9 +115,7 @@ fn test_bitnet_i2_s_ternary_gguf_roundtrip_and_forward_parity() {
         1,
     );
 
-    let input: Vec<f32> = (0..cols)
-        .map(|i| ((i % 13) as f32 - 6.0) * 0.25)
-        .collect();
+    let input: Vec<f32> = (0..cols).map(|i| ((i % 13) as f32 - 6.0) * 0.25).collect();
     let expected_mixed: Vec<f32> = (0..rows)
         .map(|r| {
             fp32_ref[r * cols..(r + 1) * cols]
@@ -140,7 +138,13 @@ fn test_bitnet_i2_s_ternary_gguf_roundtrip_and_forward_parity() {
 
     // 4. Matriz {-1, +1} donde absmean == scale exacto: debe cumplir cos > 0.9999 y error < 1e-2
     let dense_ref: Vec<f32> = (0..rows * cols)
-        .map(|i| if (i + i / cols) % 2 == 0 { scale } else { -scale })
+        .map(|i| {
+            if (i + i / cols) % 2 == 0 {
+                scale
+            } else {
+                -scale
+            }
+        })
         .collect();
     let blocks_dense = quantize_to_i2_s(&dense_ref);
     let linear_dense = GenomicLinear::from_weight_storage(
@@ -348,20 +352,34 @@ fn test_sovereign_stack_serve_gaje_gmem_mcp_e2e() {
 
     assert_eq!(responses[2]["id"], 3);
     assert_eq!(responses[2]["result"]["isError"], false);
-    let store_text = responses[2]["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(store_text.contains("Hecho almacenado"), "Respuesta store: {}", store_text);
+    let store_text = responses[2]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        store_text.contains("Hecho almacenado"),
+        "Respuesta store: {}",
+        store_text
+    );
 
     assert_eq!(responses[3]["id"], 4);
     assert_eq!(responses[3]["result"]["isError"], false);
-    let query_text = responses[3]["result"]["content"][0]["text"].as_str().unwrap();
+    let query_text = responses[3]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(
         query_text.contains("memoria asociativa"),
         "gmem_query no recuperó el hecho almacenado: {}",
         query_text
     );
 
-    let gmem_file = temp_dir.join("sovereign_test_memory").join("documental.gmem");
+    let gmem_file = temp_dir
+        .join("sovereign_test_memory")
+        .join("documental.gmem");
     let meta = std::fs::metadata(&gmem_file)
         .unwrap_or_else(|e| panic!("Falta archivo .gmem persistido {:?}: {}", gmem_file, e));
-    assert!(meta.len() > 64, "Archivo .gmem demasiado pequeño: {} bytes", meta.len());
+    assert!(
+        meta.len() > 64,
+        "Archivo .gmem demasiado pequeño: {} bytes",
+        meta.len()
+    );
 }

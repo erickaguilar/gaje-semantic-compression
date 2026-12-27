@@ -65,12 +65,14 @@ fn test_genomic_llm_gpu_layers_offload() {
     let mut embeddings = GenomicLinear::empty();
     embeddings.in_features = dim;
     embeddings.out_features = vocab_size;
-    embeddings.weight_db = WeightDatabase::GenomicF32(Arc::new(vec![0.02f32; vocab_size * dim]).into());
+    embeddings.weight_db =
+        WeightDatabase::GenomicF32(Arc::new(vec![0.02f32; vocab_size * dim]).into());
 
     let mut lm_head = GenomicLinear::empty();
     lm_head.in_features = dim;
     lm_head.out_features = vocab_size;
-    lm_head.weight_db = WeightDatabase::GenomicF32(Arc::new(vec![0.02f32; vocab_size * dim]).into());
+    lm_head.weight_db =
+        WeightDatabase::GenomicF32(Arc::new(vec![0.02f32; vocab_size * dim]).into());
 
     let mut llm = GenomicLLM {
         embeddings,

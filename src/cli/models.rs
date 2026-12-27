@@ -355,7 +355,10 @@ pub fn inject_all_gtok(search_dir: &Path) -> Result<(), String> {
 }
 
 /// Verifica vía HTTP HEAD la disponibilidad del catálogo remoto en Hugging Face.
-pub fn verify_catalog_remote(include_experimental: bool, fail_on_missing: bool) -> Result<(), String> {
+pub fn verify_catalog_remote(
+    include_experimental: bool,
+    fail_on_missing: bool,
+) -> Result<(), String> {
     println!("\n🧬 ====================================================================================================");
     println!("🌐 GAJE HELIX — Verificación del Catálogo Remoto Oficial (HTTP HEAD)");
     println!("====================================================================================================\n");

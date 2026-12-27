@@ -4,10 +4,10 @@ build-backend = "maturin"
 
 [project]
 name = "dna-semantic-compression"
-version = "1.7.0-alpha"
+version = "1.7.4"
 description = "Genomic Semantic Compression Protocol (GAJE) for high-density vector storage."
 authors = [{name = "Erick Aguilar"}]
-license = {text = "AGPL-3.0-only"}
+license = {text = "Apache-2.0"}
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
@@ -63,7 +63,7 @@ python_functions = ["test_*"]
 norecursedirs = [".*", "build", "dist", "*.egg", "tests/archive", "legacy"]
 
 [tool.bumpversion]
-current_version = "1.7.0-alpha"
+current_version = "1.7.4"
 commit = true
 commit_args = ""
 tag = true

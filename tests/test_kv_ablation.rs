@@ -38,7 +38,10 @@ mod tests {
         let token_ids: Vec<usize> = tokens_u32.into_iter().map(|t| t as usize).collect();
         let n_tokens = token_ids.len();
 
-        println!("\n=== ABLACIÓN DE KV-CACHE Y TOPOLOGÍA SÁNDWICH (Prompt = {} tokens) ===", n_tokens);
+        println!(
+            "\n=== ABLACIÓN DE KV-CACHE Y TOPOLOGÍA SÁNDWICH (Prompt = {} tokens) ===",
+            n_tokens
+        );
 
         // Modelos a contrastar:
         // 1. Control Q4
@@ -134,7 +137,9 @@ mod tests {
         let windows = [(0, 1), (1, 5), (5, 20), (20, 50), (50, n_tokens)];
         for (start, end) in windows {
             let e = end.min(n_tokens);
-            if start >= e { continue; }
+            if start >= e {
+                continue;
+            }
             let _len = e - start;
             println!("Tokens {:2}..{:2}  |  {:.4} / {:.4}   |   {:.4} / {:.4}    |   {:.4} / {:.4}    |   {:.4} / {:.4}",
                 start, e - 1,

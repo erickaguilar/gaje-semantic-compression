@@ -1,8 +1,7 @@
 use _impl::compute::island::{
-    configure_model_memory, detect_chat_template_from_tokenizer,
-    format_chat_prompt_from_template, prepare_prompt_with_memory,
-    IslandNiche, IslandOrchestrator, IslandSearchResult,
-    MemoryConfig, MemoryDecision,
+    configure_model_memory, detect_chat_template_from_tokenizer, format_chat_prompt_from_template,
+    prepare_prompt_with_memory, IslandNiche, IslandOrchestrator, IslandSearchResult, MemoryConfig,
+    MemoryDecision,
 };
 use _impl::core::gtok::ChatTemplate;
 use _impl::nn::repl::load_model_and_tokenizer;
@@ -38,48 +37,76 @@ fn test_step3_chatml_and_llama3_pipeline_ordering() {
         orch.build_augmented_system_prompt(original_sys, &matches, 128);
 
     assert!(matches!(decision, MemoryDecision::Injected { .. }));
-    assert_eq!(facts.len(), 1, "Debe inyectarse el recuerdo dominante (el 2do podado por K-WTA)");
+    assert_eq!(
+        facts.len(),
+        1,
+        "Debe inyectarse el recuerdo dominante (el 2do podado por K-WTA)"
+    );
     assert!(augmented_sys.contains("Tu nombre es GAJE"));
     assert!(augmented_sys.contains("[Conocimiento Recuperado:"));
     assert!(augmented_sys.contains("La capital de Francia es París."));
-    assert!(!augmented_sys.contains("Francia es un país soberano"), "K-WTA debe podar el recuerdo dominado");
+    assert!(
+        !augmented_sys.contains("Francia es un país soberano"),
+        "K-WTA debe podar el recuerdo dominado"
+    );
 
     // 2. Verificación de orden estricto en ChatML:
     // El conocimiento DEBE quedar DENTRO de <|im_start|>system ... <|im_end|>
     // y ANTES de <|im_start|>user y <|im_start|>assistant.
-    let chatml_prompt = format_chat_prompt_from_template(
-        ChatTemplate::ChatML,
-        &augmented_sys,
-        user_msg,
-        None,
-    );
+    let chatml_prompt =
+        format_chat_prompt_from_template(ChatTemplate::ChatML, &augmented_sys, user_msg, None);
 
-    let sys_start = chatml_prompt.find("<|im_start|>system").expect("system start");
-    let knowledge_pos = chatml_prompt.find("[Conocimiento Recuperado:").expect("knowledge pos");
+    let sys_start = chatml_prompt
+        .find("<|im_start|>system")
+        .expect("system start");
+    let knowledge_pos = chatml_prompt
+        .find("[Conocimiento Recuperado:")
+        .expect("knowledge pos");
     let sys_end = chatml_prompt.find("<|im_end|>").expect("system end");
     let user_start = chatml_prompt.find("<|im_start|>user").expect("user start");
-    let asst_start = chatml_prompt.find("<|im_start|>assistant").expect("asst start");
+    let asst_start = chatml_prompt
+        .find("<|im_start|>assistant")
+        .expect("asst start");
 
-    assert!(sys_start < knowledge_pos, "System tag must precede knowledge");
-    assert!(knowledge_pos < sys_end, "Knowledge must be inside system turn (before <|im_end|>)");
-    assert!(sys_end < user_start, "System turn must close before user turn");
-    assert!(user_start < asst_start, "User turn must precede assistant generation prompt");
-    assert!(chatml_prompt.ends_with("<|im_start|>assistant\n"), "Must terminate cleanly with assistant generation prompt");
+    assert!(
+        sys_start < knowledge_pos,
+        "System tag must precede knowledge"
+    );
+    assert!(
+        knowledge_pos < sys_end,
+        "Knowledge must be inside system turn (before <|im_end|>)"
+    );
+    assert!(
+        sys_end < user_start,
+        "System turn must close before user turn"
+    );
+    assert!(
+        user_start < asst_start,
+        "User turn must precede assistant generation prompt"
+    );
+    assert!(
+        chatml_prompt.ends_with("<|im_start|>assistant\n"),
+        "Must terminate cleanly with assistant generation prompt"
+    );
 
     // 3. Verificación de orden estricto en Llama3:
     // El conocimiento DEBE quedar dentro del bloque <|start_header_id|>system<|end_header_id|> ... <|eot_id|>
-    let llama3_prompt = format_chat_prompt_from_template(
-        ChatTemplate::Llama3,
-        &augmented_sys,
-        user_msg,
-        None,
-    );
+    let llama3_prompt =
+        format_chat_prompt_from_template(ChatTemplate::Llama3, &augmented_sys, user_msg, None);
 
-    let l3_sys_start = llama3_prompt.find("<|start_header_id|>system<|end_header_id|>").expect("l3 sys");
-    let l3_knowledge = llama3_prompt.find("[Conocimiento Recuperado:").expect("l3 knowledge");
+    let l3_sys_start = llama3_prompt
+        .find("<|start_header_id|>system<|end_header_id|>")
+        .expect("l3 sys");
+    let l3_knowledge = llama3_prompt
+        .find("[Conocimiento Recuperado:")
+        .expect("l3 knowledge");
     let l3_eot = llama3_prompt.find("<|eot_id|>").expect("l3 eot");
-    let l3_user = llama3_prompt.find("<|start_header_id|>user<|end_header_id|>").expect("l3 user");
-    let l3_asst = llama3_prompt.find("<|start_header_id|>assistant<|end_header_id|>").expect("l3 asst");
+    let l3_user = llama3_prompt
+        .find("<|start_header_id|>user<|end_header_id|>")
+        .expect("l3 user");
+    let l3_asst = llama3_prompt
+        .find("<|start_header_id|>assistant<|end_header_id|>")
+        .expect("l3 asst");
 
     assert!(l3_sys_start < l3_knowledge);
     assert!(l3_knowledge < l3_eot);
@@ -109,7 +136,12 @@ fn test_step3_telemetry_all_six_states() {
             max_tokens_context: 128,
         };
         let mut orch = IslandOrchestrator::new(llm.dim() as u32);
-        orch.add_memory(IslandNiche::Episodic, 1, vec![0.1; llm.dim()], "Dato".to_string());
+        orch.add_memory(
+            IslandNiche::Episodic,
+            1,
+            vec![0.1; llm.dim()],
+            "Dato".to_string(),
+        );
 
         let (prompt, tel) = prepare_prompt_with_memory(
             "¿Pregunta?",
@@ -260,7 +292,9 @@ fn test_step3_telemetry_all_six_states() {
 
     // Estado 6: RejectedEntropyGap (dos hechos compiten muy cerca con Delta_top < 0.12)
     {
-        let v_query = llm.embed_text("¿Qué causó la Primera Guerra Mundial?", &tokenizer).expect("embed q");
+        let v_query = llm
+            .embed_text("¿Qué causó la Primera Guerra Mundial?", &tokenizer)
+            .expect("embed q");
 
         let mut orch = IslandOrchestrator::new(llm.dim() as u32);
         orch.min_similarity = 0.40;
@@ -271,8 +305,18 @@ fn test_step3_telemetry_all_six_states() {
         let mut v2 = v_query.clone();
         v2[1] += 0.01;
 
-        orch.add_memory(IslandNiche::Documental, 1, v1, "Tratado de Versalles en 1919".to_string());
-        orch.add_memory(IslandNiche::Documental, 2, v2, "Armisticio de Compiègne en 1918".to_string());
+        orch.add_memory(
+            IslandNiche::Documental,
+            1,
+            v1,
+            "Tratado de Versalles en 1919".to_string(),
+        );
+        orch.add_memory(
+            IslandNiche::Documental,
+            2,
+            v2,
+            "Armisticio de Compiègne en 1918".to_string(),
+        );
 
         let config = MemoryConfig {
             use_memory: true,
@@ -303,11 +347,16 @@ fn test_step3_telemetry_all_six_states() {
 #[test]
 fn test_step3_option_c_mu_fallback() {
     let fake_path = Path::new("models/production/nonexistent_model_896d.gaje");
-    let (threshold, uses_whitening, mu, whitening_missing) =
-        configure_model_memory(fake_path, 896);
+    let (threshold, uses_whitening, mu, whitening_missing) = configure_model_memory(fake_path, 896);
 
-    assert_eq!(threshold, 0.50, "Opción C debe usar tau* sin whitening (0.50)");
-    assert!(!uses_whitening, "Whitening debe estar desactivado ante ausencia de .mu.bin");
+    assert_eq!(
+        threshold, 0.50,
+        "Opción C debe usar tau* sin whitening (0.50)"
+    );
+    assert!(
+        !uses_whitening,
+        "Whitening debe estar desactivado ante ausencia de .mu.bin"
+    );
     assert!(mu.is_none(), "Vector mu debe ser None");
     assert!(whitening_missing, "Flag whitening_missing debe ser true");
 
@@ -317,7 +366,11 @@ fn test_step3_option_c_mu_fallback() {
         assert_eq!(q_tau, 0.33, "Qwen con .mu.bin debe tener tau*=0.33");
         assert!(q_white, "Qwen con .mu.bin debe tener whitening activo");
         assert!(q_mu.is_some(), "Vector mu debe estar presente");
-        assert_eq!(q_mu.unwrap().len(), 896, "Dimensión de mu debe coincidir con 896");
+        assert_eq!(
+            q_mu.unwrap().len(),
+            896,
+            "Dimensión de mu debe coincidir con 896"
+        );
         assert!(!q_miss, "whitening_missing debe ser false");
     }
 
@@ -327,7 +380,11 @@ fn test_step3_option_c_mu_fallback() {
         assert_eq!(p_tau, 0.27, "Pico con .mu.bin debe tener tau*=0.27");
         assert!(p_white, "Pico con .mu.bin debe tener whitening activo");
         assert!(p_mu.is_some(), "Vector mu debe estar presente");
-        assert_eq!(p_mu.unwrap().len(), 576, "Dimensión de mu debe coincidir con 576");
+        assert_eq!(
+            p_mu.unwrap().len(),
+            576,
+            "Dimensión de mu debe coincidir con 576"
+        );
         assert!(!p_miss, "whitening_missing debe ser false");
     }
 }

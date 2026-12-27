@@ -136,31 +136,51 @@ pub fn export_flat_cmd_with_options(
 
     // 2. Procesamiento selectivo de lm_head si se solicita
     if let Some(w_path) = lm_head_weights {
-        println!("🧬 Actualizando lm_head con pesos de alta fidelidad desde: {}", w_path);
+        println!(
+            "🧬 Actualizando lm_head con pesos de alta fidelidad desde: {}",
+            w_path
+        );
         let raw_bytes = std::fs::read(w_path)
             .map_err(|e| format!("Error leyendo archivo de pesos '{}': {}", w_path, e))?;
         let out_f = model.lm_head.out_features;
         let in_f = model.lm_head.in_features;
         let expected_bf16_len = out_f * in_f * 2;
         let expected_f32_len = out_f * in_f * 4;
-        let expected_q8_len = (out_f * in_f / 32) * std::mem::size_of::<crate::io::header::Q8_0Block>();
+        let expected_q8_len =
+            (out_f * in_f / 32) * std::mem::size_of::<crate::io::header::Q8_0Block>();
 
         let target_quant = lm_head_quant.unwrap_or(2);
         if target_quant == 2 {
             let blocks = if raw_bytes.len() == expected_q8_len {
-                println!("   • Formato detectado: Q8_0 pre-cuantizado ({} bytes)", raw_bytes.len());
+                println!(
+                    "   • Formato detectado: Q8_0 pre-cuantizado ({} bytes)",
+                    raw_bytes.len()
+                );
                 let ptr = raw_bytes.as_ptr() as *const crate::io::header::Q8_0Block;
                 let count = raw_bytes.len() / std::mem::size_of::<crate::io::header::Q8_0Block>();
                 unsafe { std::slice::from_raw_parts(ptr, count).to_vec() }
             } else if raw_bytes.len() == expected_bf16_len {
-                println!("⚡ Cuantizando {} bytes a Q8_0 (out={}, in={}) con Rayon...", raw_bytes.len(), out_f, in_f);
+                println!(
+                    "⚡ Cuantizando {} bytes a Q8_0 (out={}, in={}) con Rayon...",
+                    raw_bytes.len(),
+                    out_f,
+                    in_f
+                );
                 println!("   • Formato detectado: BF16 (bfloat16 nativo sin pérdida previa)");
                 crate::compute::quantize::quantize_bf16_to_q8_0(&raw_bytes)
             } else if raw_bytes.len() == expected_f32_len {
-                println!("⚡ Cuantizando {} bytes a Q8_0 (out={}, in={}) con Rayon...", raw_bytes.len(), out_f, in_f);
+                println!(
+                    "⚡ Cuantizando {} bytes a Q8_0 (out={}, in={}) con Rayon...",
+                    raw_bytes.len(),
+                    out_f,
+                    in_f
+                );
                 println!("   • Formato detectado: FP32 (float32 nativo sin pérdida previa)");
                 let f32_slice = unsafe {
-                    std::slice::from_raw_parts(raw_bytes.as_ptr() as *const f32, raw_bytes.len() / 4)
+                    std::slice::from_raw_parts(
+                        raw_bytes.as_ptr() as *const f32,
+                        raw_bytes.len() / 4,
+                    )
                 };
                 crate::compute::quantize::quantize_to_q8_0(f32_slice)
             } else {
@@ -186,9 +206,15 @@ pub fn export_flat_cmd_with_options(
                 bias,
                 8,
             );
-            println!("✅ lm_head actualizado exitosamente a Q8_0 ({} bloques, 8 bits).", model.lm_head.database_ref().len() / 34);
+            println!(
+                "✅ lm_head actualizado exitosamente a Q8_0 ({} bloques, 8 bits).",
+                model.lm_head.database_ref().len() / 34
+            );
         } else {
-            return Err(format!("Formato de cuantización {} para lm_head aún no soportado con pesos externos", target_quant));
+            return Err(format!(
+                "Formato de cuantización {} para lm_head aún no soportado con pesos externos",
+                target_quant
+            ));
         }
     } else if let Some(target_quant) = lm_head_quant {
         if target_quant == 2 && model.lm_head.bit_depth() != 8 {
@@ -197,11 +223,14 @@ pub fn export_flat_cmd_with_options(
             let in_f = model.lm_head.in_features;
             use rayon::prelude::*;
             let mut f32_all = vec![0.0f32; out_f * in_f];
-            f32_all.par_chunks_mut(in_f).enumerate().for_each(|(r, row_buf)| {
-                if let Ok(decomp) = model.lm_head.get_row_core(r) {
-                    row_buf.copy_from_slice(&decomp);
-                }
-            });
+            f32_all
+                .par_chunks_mut(in_f)
+                .enumerate()
+                .for_each(|(r, row_buf)| {
+                    if let Ok(decomp) = model.lm_head.get_row_core(r) {
+                        row_buf.copy_from_slice(&decomp);
+                    }
+                });
             let blocks = crate::compute::quantize::quantize_to_q8_0(&f32_all);
             let bias = model.lm_head.bias.clone();
             model.lm_head = crate::nn::GenomicLinear::from_weight_storage(
@@ -268,7 +297,14 @@ pub fn export_flat_cmd_with_options(
         println!("\n📐 REPORTE DE FIDELIDAD POR TIPO DE TENSOR (--report):");
         println!(
             "   {:<12} {:>8} {:<10} {:>6} {:>12} {:>12} {:>12} {:<10}",
-            "CATEGORÍA", "TENSORES", "ORIGEN", "BITS", "RMSE MEDIO", "COSSIM MED", "COSSIM MIN", "ESTADO"
+            "CATEGORÍA",
+            "TENSORES",
+            "ORIGEN",
+            "BITS",
+            "RMSE MEDIO",
+            "COSSIM MED",
+            "COSSIM MIN",
+            "ESTADO"
         );
         println!(
             "   {:-<12} {:-<8} {:-<10} {:-<6} {:-<12} {:-<12} {:-<12} {:-<10}",
@@ -278,7 +314,10 @@ pub fn export_flat_cmd_with_options(
             BTreeMap::new();
         let mut low_cos_alerts = Vec::new();
         for entry in &fidelity_report {
-            by_cat.entry(entry.category.clone()).or_default().push(entry);
+            by_cat
+                .entry(entry.category.clone())
+                .or_default()
+                .push(entry);
             if entry.cos_sim < 0.985 {
                 low_cos_alerts.push(entry);
             }
@@ -324,7 +363,9 @@ pub fn export_flat_cmd_with_options(
                 );
             }
         } else {
-            println!("\n   🟢 Todos los tensores superan el umbral de fidelidad (CosSim >= 0.985).");
+            println!(
+                "\n   🟢 Todos los tensores superan el umbral de fidelidad (CosSim >= 0.985)."
+            );
         }
     }
 
@@ -513,12 +554,21 @@ pub fn benchmark_cmd_extended(
             "   • Temperatura CPU/SoC:  {:.1} °C ({}) — {}",
             th.max_temp_c,
             th.hottest_zone,
-            if th.throttling_risk { "⚠️ Throttling risk" } else { "🟢 Normal" }
+            if th.throttling_risk {
+                "⚠️ Throttling risk"
+            } else {
+                "🟢 Normal"
+            }
         );
     }
 
     if profile_stages {
-        run_stage_micro_profiler(&mut llm, &tokenizer, custom_prompt_opt, max_tokens.min(32).max(8))?;
+        run_stage_micro_profiler(
+            &mut llm,
+            &tokenizer,
+            custom_prompt_opt,
+            max_tokens.clamp(8, 32),
+        )?;
         return Ok(());
     }
 
@@ -534,27 +584,112 @@ pub fn benchmark_cmd_extended(
     if suite.eq_ignore_ascii_case("factual") {
         let factual_battery: Vec<(&str, &str, bool, &[&str])> = vec![
             // 5 sanity checks básicos (ES/EN)
-            ("Sanity/Geo-EN", "What is the capital of France? Answer in one short sentence.", true, &["paris"]),
-            ("Sanity/Sci-EN", "At what temperature in Celsius does water boil at sea level? Answer concisely.", true, &["100"]),
-            ("Sanity/Geo-ES", "¿Cuál es la capital de Argentina? Responde en una frase corta.", true, &["buenos aires"]),
-            ("Sanity/Math-EN", "What is 2 + 2? Answer with the number.", true, &["4", "four"]),
-            ("Sanity/Geo-ES", "¿Cuál es la capital de España? Responde brevemente.", true, &["madrid"]),
+            (
+                "Sanity/Geo-EN",
+                "What is the capital of France? Answer in one short sentence.",
+                true,
+                &["paris"],
+            ),
+            (
+                "Sanity/Sci-EN",
+                "At what temperature in Celsius does water boil at sea level? Answer concisely.",
+                true,
+                &["100"],
+            ),
+            (
+                "Sanity/Geo-ES",
+                "¿Cuál es la capital de Argentina? Responde en una frase corta.",
+                true,
+                &["buenos aires"],
+            ),
+            (
+                "Sanity/Math-EN",
+                "What is 2 + 2? Answer with the number.",
+                true,
+                &["4", "four"],
+            ),
+            (
+                "Sanity/Geo-ES",
+                "¿Cuál es la capital de España? Responde brevemente.",
+                true,
+                &["madrid"],
+            ),
             // 15 prompts factuales bilingües adicionales
             ("Geo/EN", "What is the capital of Japan?", false, &["tokyo"]),
-            ("Geo/EN", "What is the capital of Germany?", false, &["berlin"]),
-            ("Geo/ES", "¿Cuál es la capital de Italia?", false, &["roma", "rome"]),
-            ("Geo/ES", "¿Cuál es la capital de México?", false, &["ciudad de méxico", "mexico city", "méxico"]),
-            ("Sci/EN", "What is the chemical symbol for water?", false, &["h2o"]),
-            ("Sci/EN", "What is the largest planet in our solar system?", false, &["jupiter"]),
-            ("Sci/ES", "¿Qué planeta es conocido como el planeta rojo?", false, &["marte", "mars"]),
-            ("Sci/EN", "How many continents are there on Earth?", false, &["7 continents", "seven"]),
+            (
+                "Geo/EN",
+                "What is the capital of Germany?",
+                false,
+                &["berlin"],
+            ),
+            (
+                "Geo/ES",
+                "¿Cuál es la capital de Italia?",
+                false,
+                &["roma", "rome"],
+            ),
+            (
+                "Geo/ES",
+                "¿Cuál es la capital de México?",
+                false,
+                &["ciudad de méxico", "mexico city", "méxico"],
+            ),
+            (
+                "Sci/EN",
+                "What is the chemical symbol for water?",
+                false,
+                &["h2o"],
+            ),
+            (
+                "Sci/EN",
+                "What is the largest planet in our solar system?",
+                false,
+                &["jupiter"],
+            ),
+            (
+                "Sci/ES",
+                "¿Qué planeta es conocido como el planeta rojo?",
+                false,
+                &["marte", "mars"],
+            ),
+            (
+                "Sci/EN",
+                "How many continents are there on Earth?",
+                false,
+                &["7 continents", "seven"],
+            ),
             ("Math/EN", "What is 15 multiplied by 3?", false, &["45"]),
-            ("Math/ES", "¿Cuánto es 100 dividido entre 4?", false, &["25"]),
+            (
+                "Math/ES",
+                "¿Cuánto es 100 dividido entre 4?",
+                false,
+                &["25"],
+            ),
             ("Math/EN", "What is 12 minus 5?", false, &["7", "seven"]),
-            ("Time/EN", "How many days are in a leap year?", false, &["366"]),
-            ("Time/ES", "¿Cuántos meses tiene un año?", false, &["12", "doce"]),
-            ("Format/EN", "Reply with the exact word: GAJE", false, &["gaje"]),
-            ("CS/EN", "In binary, what decimal number does 101 represent?", false, &["5", "five"]),
+            (
+                "Time/EN",
+                "How many days are in a leap year?",
+                false,
+                &["366"],
+            ),
+            (
+                "Time/ES",
+                "¿Cuántos meses tiene un año?",
+                false,
+                &["12", "doce"],
+            ),
+            (
+                "Format/EN",
+                "Reply with the exact word: GAJE",
+                false,
+                &["gaje"],
+            ),
+            (
+                "CS/EN",
+                "In binary, what decimal number does 101 represent?",
+                false,
+                &["5", "five"],
+            ),
         ];
 
         let mut passed = 0usize;
@@ -562,7 +697,7 @@ pub fn benchmark_cmd_extended(
         let mut sanity_total = 0usize;
         let mut total_toks = 0usize;
         let mut total_secs = 0.0f64;
-        let eval_max_tokens = max_tokens.min(48).max(16);
+        let eval_max_tokens = max_tokens.clamp(16, 48);
 
         println!("\n🧪 Ejecutando Batería Factual Bilingüe Determinista (20 prompts, temp=0.0):");
         for (idx, (cat, prompt, is_sanity, expected_any)) in factual_battery.iter().enumerate() {
@@ -611,7 +746,11 @@ pub fn benchmark_cmd_extended(
                 idx + 1,
                 if ok { "✅" } else { "❌" },
                 cat,
-                clean.replace('\n', " ").chars().take(72).collect::<String>()
+                clean
+                    .replace('\n', " ")
+                    .chars()
+                    .take(72)
+                    .collect::<String>()
             );
         }
 
@@ -621,17 +760,33 @@ pub fn benchmark_cmd_extended(
         } else {
             0.0
         };
-        println!("\n===============================================================================");
+        println!(
+            "\n==============================================================================="
+        );
         println!("📊 RESUMEN BATERÍA FACTUAL BILINGÜE (temp=0.0)");
         println!("===============================================================================");
-        println!("   • Precisión Global:   {}/{} ({:.1}%)", passed, factual_battery.len(), acc);
-        println!("   • Sanity Checks:      {}/{}", sanity_passed, sanity_total);
+        println!(
+            "   • Precisión Global:   {}/{} ({:.1}%)",
+            passed,
+            factual_battery.len(),
+            acc
+        );
+        println!(
+            "   • Sanity Checks:      {}/{}",
+            sanity_passed, sanity_total
+        );
         println!("   • Throughput Prom.:   {:.2} tokens/s", avg_tps);
         if let Some(corpus_path) = corpus_opt {
-            let (toks, ce, ppl) = evaluate_real_perplexity(&mut llm, &tokenizer, corpus_path, 128, 512)?;
-            println!("   • Perplejidad Real:   PPL={:.2} (CE={:.4} nats sobre {} tokens)", ppl, ce, toks);
+            let (toks, ce, ppl) =
+                evaluate_real_perplexity(&mut llm, &tokenizer, corpus_path, 128, 512)?;
+            println!(
+                "   • Perplejidad Real:   PPL={:.2} (CE={:.4} nats sobre {} tokens)",
+                ppl, ce, toks
+            );
         }
-        println!("===============================================================================\n");
+        println!(
+            "===============================================================================\n"
+        );
         return Ok(());
     }
 
@@ -665,19 +820,16 @@ pub fn benchmark_cmd_extended(
 
     for (cat, p) in &prompt_battery {
         println!("\n🔍 Evaluando [{}]: \"{}\"", cat, p);
-        let chat_prompt = crate::compute::island::format_chat_prompt_from_template(
-            template,
-            "",
-            p,
-            None,
-        );
+        let chat_prompt =
+            crate::compute::island::format_chat_prompt_from_template(template, "", p, None);
         let prompt_tokens_u32 = tokenizer
             .encode(&chat_prompt, false)
             .map_err(|e| e.to_string())?;
         let prompt_tokens: Vec<usize> = prompt_tokens_u32.into_iter().map(|t| t as usize).collect();
 
         let gen_t0 = Instant::now();
-        let gen_res = llm.generate_native_core(prompt_tokens, max_tokens, 0.0, 1.05, eos_ids.clone());
+        let gen_res =
+            llm.generate_native_core(prompt_tokens, max_tokens, 0.0, 1.05, eos_ids.clone());
 
         let gen_time = gen_t0.elapsed().as_secs_f64();
 
@@ -774,7 +926,7 @@ pub fn benchmark_cmd_extended(
     // 3. Exportación opcional a Markdown / GFM
     if format_type.eq_ignore_ascii_case("markdown") || output_path_opt.is_some() {
         let mut md = String::new();
-        md.push_str(&format!("<!-- Auto-generated by gaje-cli benchmark -->\n# 📊 Reporte Oficial de Benchmark & Eval Harness\n\n"));
+        md.push_str("<!-- Auto-generated by gaje-cli benchmark -->\n# 📊 Reporte Oficial de Benchmark & Eval Harness\n\n");
         md.push_str(&format!("> **Modelo:** `{}`  \n", model_path));
         md.push_str(&format!("> **Fecha:** `{}`  \n", chrono_timestamp()));
         md.push_str(&format!("> **Carga Mmap:** `{:.2} ms` | **Throughput Promedio:** `{:.2} tok/s` | **Tasa Degeneración:** `{:.1}%`\n\n", load_time_ms, avg_tps, loop_rate));
@@ -876,7 +1028,11 @@ fn run_stage_micro_profiler(
             .unwrap_or(0);
         t_sampling += ts.elapsed().as_secs_f64() * 1000.0;
 
-        let pos = llm.blocks.first().map(|b| b.attn.k_cache_len()).unwrap_or(0);
+        let pos = llm
+            .blocks
+            .first()
+            .map(|b| b.attn.k_cache_len())
+            .unwrap_or(0);
         let mut h = llm.get_token_embedding(next_tok)?;
 
         for blk in &mut llm.blocks {
@@ -900,11 +1056,7 @@ fn run_stage_micro_profiler(
 
             let t1 = Instant::now();
             let (q, k, v) = crate::nn::GenomicLinear::forward_fused_3(
-                &blk.q_gen,
-                &blk.k_gen,
-                &blk.v_gen,
-                &x_norm,
-                None,
+                &blk.q_gen, &blk.k_gen, &blk.v_gen, &x_norm, None,
             )?;
             t_qkv += t1.elapsed().as_secs_f64() * 1000.0;
 
@@ -1186,7 +1338,11 @@ pub fn debug_logits_cmd(
         return Err("La secuencia de entrada está vacía".to_string());
     }
 
-    println!("🔢 Tokens de entrada ({}): {:?}", input_ids.len(), input_ids);
+    println!(
+        "🔢 Tokens de entrada ({}): {:?}",
+        input_ids.len(),
+        input_ids
+    );
     let (acts_a, h_norm_a, logits_a) = run_raw_logits_trace(&mut llm_a, &input_ids)?;
 
     println!(
@@ -1197,7 +1353,10 @@ pub fn debug_logits_cmd(
         "   {:<8} {:>12} {:>12} {:>12} {:>8}",
         "CAPA", "L2 NORM", "MEDIA", "STD", "NaN/Inf"
     );
-    println!("   {:-<8} {:-<12} {:-<12} {:-<12} {:-<8}", "", "", "", "", "");
+    println!(
+        "   {:-<8} {:-<12} {:-<12} {:-<12} {:-<8}",
+        "", "", "", "", ""
+    );
     let mut layers_json = Vec::new();
     for (idx, act) in acts_a.iter().enumerate() {
         let (l2, mean, std, bad) = vec_stats(act);
@@ -1653,8 +1812,16 @@ pub fn audit_cmd(model_path: &str, entropy: bool, check_nan: bool) -> Result<(),
         let q4_total: u64 = q4_hist.iter().sum();
         let q8_total: u64 = q8_hist.iter().sum();
 
-        let (label, h_bits, h_max) = if i2s_total > 0 && i2s_total >= q4_total && i2s_total >= q2_total && i2s_total >= q8_total {
-            ("Trits I2_S 1.58-bit", shannon_entropy_bits(&i2s_hist), 3.0f64.log2())
+        let (label, h_bits, h_max) = if i2s_total > 0
+            && i2s_total >= q4_total
+            && i2s_total >= q2_total
+            && i2s_total >= q8_total
+        {
+            (
+                "Trits I2_S 1.58-bit",
+                shannon_entropy_bits(&i2s_hist),
+                3.0f64.log2(),
+            )
         } else if q4_total > 0 && q4_total >= q2_total && q4_total >= q8_total {
             ("Códigos 4-bit", shannon_entropy_bits(&q4_hist), 4.0)
         } else if q2_total > 0 && q2_total >= q8_total {
@@ -1692,8 +1859,13 @@ pub fn audit_cmd(model_path: &str, entropy: bool, check_nan: bool) -> Result<(),
     }
 
     if nan_detected > 0 || inf_detected > 0 {
-        println!("\n❌ Veredicto: FALLIDO — Corrupción numérica detectada ({} NaN, {} Inf).", nan_detected, inf_detected);
-        println!("===============================================================================\n");
+        println!(
+            "\n❌ Veredicto: FALLIDO — Corrupción numérica detectada ({} NaN, {} Inf).",
+            nan_detected, inf_detected
+        );
+        println!(
+            "===============================================================================\n"
+        );
         return Err(format!(
             "Auditoría fallida: {} NaN y {} Inf detectados",
             nan_detected, inf_detected
@@ -1736,7 +1908,11 @@ pub fn calibrate_mu_cmd(
     let t0 = Instant::now();
     let (llm, tokenizer) = load_model_and_tokenizer(model_path)?;
     let dim = llm.dim();
-    println!("   • Modelo cargado en {:.2} ms (dim={})", t0.elapsed().as_secs_f64() * 1000.0, dim);
+    println!(
+        "   • Modelo cargado en {:.2} ms (dim={})",
+        t0.elapsed().as_secs_f64() * 1000.0,
+        dim
+    );
 
     let file = File::open(corpus_path)
         .map_err(|e| format!("Error abriendo corpus {}: {}", corpus_path, e))?;
@@ -1746,10 +1922,13 @@ pub fn calibrate_mu_cmd(
     let mut count = 0usize;
     let mut collected_texts: Vec<String> = Vec::new();
 
-    for line in reader.lines().flatten() {
+    for line in reader.lines().map_while(Result::ok) {
         let text = if line.contains("\"text\":") {
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
-                val.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string()
+                val.get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string()
             } else {
                 line
             }
@@ -1815,7 +1994,8 @@ pub fn calibrate_mu_cmd(
     } else {
         Path::new(&out_path).with_extension("idf.json")
     };
-    let idf_table = crate::compute::rag::IdfTable::compute_from_corpus(&collected_texts, &tokenizer);
+    let idf_table =
+        crate::compute::rag::IdfTable::compute_from_corpus(&collected_texts, &tokenizer);
     idf_table.save_json(&idf_path)?;
 
     println!("💾 Vector satélite guardado exitosamente en: {}", out_path);

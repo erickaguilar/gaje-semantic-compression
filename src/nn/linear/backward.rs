@@ -466,8 +466,7 @@ impl GenomicLinear {
                 let centroids = self.centroids.make_mut();
                 for c_idx in 0..centroids.len() {
                     if centroid_counts[c_idx] > 0.0 {
-                        centroids[c_idx] -=
-                            lr * (centroid_grads[c_idx] / centroid_counts[c_idx]);
+                        centroids[c_idx] -= lr * (centroid_grads[c_idx] / centroid_counts[c_idx]);
                     }
                 }
             }

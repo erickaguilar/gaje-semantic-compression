@@ -72,20 +72,35 @@ fn add_linear<'a>(
     let bias = f32_u8(&l.bias);
 
     let expected_dna_len = match l.bit_depth() {
-        8 => (l.out_features * l.in_features / 32) * std::mem::size_of::<crate::io::header::Q8_0Block>(),
-        4 => if l.centroids.is_empty() {
-            (l.out_features * l.in_features / 32) * std::mem::size_of::<crate::io::header::Q4_0Block>()
-        } else {
-            l.out_features * l.in_features / 2
-        },
-        2 => if l.centroids.is_empty() {
-            (l.out_features * l.in_features / 32) * std::mem::size_of::<crate::io::header::Q2_0Block>()
-        } else {
-            l.out_features * l.in_features / 4
-        },
-        1 => (l.out_features * l.in_features / 32) * std::mem::size_of::<crate::io::header::I2SBlock>(),
+        8 => {
+            (l.out_features * l.in_features / 32)
+                * std::mem::size_of::<crate::io::header::Q8_0Block>()
+        }
+        4 => {
+            if l.centroids.is_empty() {
+                (l.out_features * l.in_features / 32)
+                    * std::mem::size_of::<crate::io::header::Q4_0Block>()
+            } else {
+                l.out_features * l.in_features / 2
+            }
+        }
+        2 => {
+            if l.centroids.is_empty() {
+                (l.out_features * l.in_features / 32)
+                    * std::mem::size_of::<crate::io::header::Q2_0Block>()
+            } else {
+                l.out_features * l.in_features / 4
+            }
+        }
+        1 => {
+            (l.out_features * l.in_features / 32)
+                * std::mem::size_of::<crate::io::header::I2SBlock>()
+        }
         32 => l.out_features * l.in_features * 4,
-        other => panic!("bit_depth {} no soportado para serialización en '{}'", other, name),
+        other => panic!(
+            "bit_depth {} no soportado para serialización en '{}'",
+            other, name
+        ),
     };
 
     assert_eq!(
@@ -396,7 +411,12 @@ pub fn save_genomic_flat_q(
     let header = FlatHeaderV2 {
         magic: *b"GAJE",
         version: 0x000908,
-        flags: 0x0003 | if tied_embeddings { FlatHeaderV2::FLAG_TIED_EMBEDDINGS } else { 0 },
+        flags: 0x0003
+            | if tied_embeddings {
+                FlatHeaderV2::FLAG_TIED_EMBEDDINGS
+            } else {
+                0
+            },
         num_tensors: dir.len() as u32,
         meta_len: metadata_json.len() as u64,
         dir_len: dir_json.len() as u64,

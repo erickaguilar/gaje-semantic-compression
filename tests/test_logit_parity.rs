@@ -31,9 +31,7 @@ fn cos_sim_and_rmse(a: &[f32], b: &[f32]) -> (f64, f64) {
 fn test_q4_0_and_q4_1_zero_loss_linear_forward_parity() {
     let out_f = 16usize;
     let in_f = 64usize; // 2 bloques por fila
-    let input: Vec<f32> = (0..in_f)
-        .map(|i| ((i as f32) * 0.17).sin() * 0.8)
-        .collect();
+    let input: Vec<f32> = (0..in_f).map(|i| ((i as f32) * 0.17).sin() * 0.8).collect();
 
     // 1. GGUF Q4_0 sintético
     let mut gguf_q4_0 = Vec::new();
@@ -202,7 +200,10 @@ fn test_smollm2_q4_vs_q8_logit_parity_and_boiling_point() {
     let logits_q8 = eval_logits(&mut llm_q8);
     let logits_q4 = eval_logits(&mut llm_q4);
 
-    assert!(logits_q4.iter().all(|x| x.is_finite()), "Logits Q4 con NaN/Inf");
+    assert!(
+        logits_q4.iter().all(|x| x.is_finite()),
+        "Logits Q4 con NaN/Inf"
+    );
     let (cos, rmse) = cos_sim_and_rmse(&logits_q8, &logits_q4);
     eprintln!(
         "📊 Paridad SmolLM2-135M (Q8->Q4 vs Q4->Q4): CosSim={:.6}, RMSE={:.6}",

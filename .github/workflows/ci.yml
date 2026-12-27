@@ -1,0 +1,138 @@
+name: GAJE CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+permissions:
+  contents: read
+
+jobs:
+  fmt-and-clippy:
+    name: Format & Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy (CPU-only native profile)
+        run: cargo clippy --lib --bin gaje-cli --no-default-features --features native -- -D warnings
+
+  rust-matrix:
+    name: Cargo Matrix (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: cpu-only-native
+            cmd: cargo test --lib --no-default-features --features native
+          - name: default-native-gpu
+            cmd: cargo test --lib
+          - name: full-experimental
+            cmd: cargo test --lib --features "native,gpu,experimental"
+          - name: wasm32-check
+            target: wasm32-unknown-unknown
+            cmd: cargo check --lib --target wasm32-unknown-unknown --no-default-features --features wasm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target || '' }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - name: Run ${{ matrix.name }}
+        run: ${{ matrix.cmd }}
+
+  integration-tests:
+    name: Rust Integration & E2E Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: integration-tests
+
+      - name: Build gaje-cli binary (CPU-only native)
+        run: cargo build --bin gaje-cli --no-default-features --features native
+
+      - name: Run standalone & unit integration suites
+        run: |
+          cargo test --no-default-features --features native \
+            --test cli_standalone_test \
+            --test test_mcp_server \
+            --test test_memory_station_endpoints \
+            --test test_island_isolation \
+            --test test_openai_compat \
+            --test test_bitnet_arch \
+            --test test_perf_and_kvcache
+
+      - name: Run BitNet ternary parity E2E test
+        run: cargo test --no-default-features --features native --test test_sovereign_stack_e2e test_bitnet_i2_s_ternary_gguf_roundtrip_and_forward_parity
+
+  web-ui-and-governance:
+    name: Web UI Integrity, License Audit & Playwright E2E
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (with web_ui submodule)
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Verify Web UI asset integrity, version parity & Apache-2.0 metadata
+        run: node scripts/verify_web_ui_integrity.mjs
+
+      - name: Install Playwright & Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Install Rust toolchain for gaje-cli serve
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: web-ui-e2e
+
+      - name: Run Playwright Web UI E2E (Desktop + Mobile 360x800, Tri-Theme)
+        run: npm run test:ui

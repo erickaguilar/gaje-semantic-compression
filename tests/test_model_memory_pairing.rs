@@ -1,6 +1,6 @@
 use _impl::compute::island::IslandOrchestrator;
-use _impl::server::calibrate_memory_threshold;
 use _impl::server::api::get_loaded_memory_info;
+use _impl::server::calibrate_memory_threshold;
 use std::path::Path;
 
 #[test]
@@ -19,14 +19,26 @@ fn test_resolve_memory_dir() {
 fn test_calibrate_memory_threshold_empirical() {
     // Modelos basados en max / dim <= 384 (Weighted pooling nativo: tau* = 0.42)
     assert_eq!(calibrate_memory_threshold("max.gaje", 256), 0.42);
-    assert_eq!(calibrate_memory_threshold("models/born/max_laser.gaje", 384), 0.42);
+    assert_eq!(
+        calibrate_memory_threshold("models/born/max_laser.gaje", 384),
+        0.42
+    );
 
     // Modelos basados en Qwen2.5 (Con whitening .mu.bin: tau* = 0.33)
-    assert_eq!(calibrate_memory_threshold("models/production/qwen2_5_0_5b_q2_0.gaje", 896), 0.33);
-    assert_eq!(calibrate_memory_threshold("models/production/qwen2_5_1_5b.gaje", 1536), 0.33);
+    assert_eq!(
+        calibrate_memory_threshold("models/production/qwen2_5_0_5b_q2_0.gaje", 896),
+        0.33
+    );
+    assert_eq!(
+        calibrate_memory_threshold("models/production/qwen2_5_1_5b.gaje", 1536),
+        0.33
+    );
 
     // Modelos SmolLM / Pico (Con whitening .mu.bin: tau* = 0.27)
-    assert_eq!(calibrate_memory_threshold("models/production/gaje_pico_135m.gaje", 576), 0.27);
+    assert_eq!(
+        calibrate_memory_threshold("models/production/gaje_pico_135m.gaje", 576),
+        0.27
+    );
 }
 
 #[test]

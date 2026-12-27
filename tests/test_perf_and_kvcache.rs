@@ -138,12 +138,22 @@ fn test_kv_cache_f16_and_q8_parity_and_memory_savings() {
     let mut last_q8 = Vec::new();
 
     for pos in 0..32usize {
-        let q: Vec<f32> = (0..dim).map(|i| (((pos * 7 + i) as f32) * 0.05).sin()).collect();
-        let k: Vec<f32> = (0..kv_dim).map(|i| (((pos * 5 + i) as f32) * 0.07).cos()).collect();
-        let v: Vec<f32> = (0..kv_dim).map(|i| (((pos * 3 + i) as f32) * 0.09).sin()).collect();
+        let q: Vec<f32> = (0..dim)
+            .map(|i| (((pos * 7 + i) as f32) * 0.05).sin())
+            .collect();
+        let k: Vec<f32> = (0..kv_dim)
+            .map(|i| (((pos * 5 + i) as f32) * 0.07).cos())
+            .collect();
+        let v: Vec<f32> = (0..kv_dim)
+            .map(|i| (((pos * 3 + i) as f32) * 0.09).sin())
+            .collect();
 
-        last_f32 = attn_f32.forward_attention_core(q.clone(), k.clone(), v.clone(), pos).unwrap();
-        last_f16 = attn_f16.forward_attention_core(q.clone(), k.clone(), v.clone(), pos).unwrap();
+        last_f32 = attn_f32
+            .forward_attention_core(q.clone(), k.clone(), v.clone(), pos)
+            .unwrap();
+        last_f16 = attn_f16
+            .forward_attention_core(q.clone(), k.clone(), v.clone(), pos)
+            .unwrap();
         last_q8 = attn_q8.forward_attention_core(q, k, v, pos).unwrap();
     }
 
@@ -165,7 +175,11 @@ fn test_kv_cache_f16_and_q8_parity_and_memory_savings() {
     let bytes_f32 = attn_f32.kv_cache_bytes();
     let bytes_f16 = attn_f16.kv_cache_bytes();
     let bytes_q8 = attn_q8.kv_cache_bytes();
-    assert_eq!(bytes_f32, bytes_f16 * 2, "FP16 debe usar exactamente la mitad de RAM que FP32");
+    assert_eq!(
+        bytes_f32,
+        bytes_f16 * 2,
+        "FP16 debe usar exactamente la mitad de RAM que FP32"
+    );
     assert!(
         bytes_f32 as f32 / bytes_q8 as f32 > 3.5,
         "Q8_0 debe ahorrar >3.5x RAM vs FP32: f32={} q8={}",
@@ -237,7 +251,12 @@ fn test_batched_prefill_and_prefix_caching_lcp() {
     assert_eq!(reused_1, 0);
     assert_eq!(eval_1, 16);
     let (cos1, err1) = cos_sim_and_max_abs(&logits_seq_1, &logits_opt_1);
-    assert!(cos1 >= 0.9999 && err1 < 1e-3, "Batched prefill mismatch: cos={} err={}", cos1, err1);
+    assert!(
+        cos1 >= 0.9999 && err1 < 1e-3,
+        "Batched prefill mismatch: cos={} err={}",
+        cos1,
+        err1
+    );
 
     // Turno 2: reutiliza los 16 tokens del Turno 1 vía Prefix Caching y solo evalúa 4 nuevos
     llm_seq.clear_cache_core();
@@ -247,10 +266,21 @@ fn test_batched_prefill_and_prefix_caching_lcp() {
     let logits_seq_2 = llm_seq.forward_core(*turn2.last().unwrap(), false).unwrap();
 
     let (logits_opt_2, reused_2, eval_2) = llm_opt.prefill_with_prefix_cache(&turn2).unwrap();
-    assert_eq!(reused_2, 16, "Prefix Caching debe reutilizar exactamente los 16 tokens comunes");
-    assert_eq!(eval_2, 4, "Solo deben evaluarse los 4 tokens nuevos del turno 2");
+    assert_eq!(
+        reused_2, 16,
+        "Prefix Caching debe reutilizar exactamente los 16 tokens comunes"
+    );
+    assert_eq!(
+        eval_2, 4,
+        "Solo deben evaluarse los 4 tokens nuevos del turno 2"
+    );
     let (cos2, err2) = cos_sim_and_max_abs(&logits_seq_2, &logits_opt_2);
-    assert!(cos2 >= 0.9999 && err2 < 1e-3, "Prefix Caching mismatch: cos={} err={}", cos2, err2);
+    assert!(
+        cos2 >= 0.9999 && err2 < 1e-3,
+        "Prefix Caching mismatch: cos={} err={}",
+        cos2,
+        err2
+    );
 
     // Verificar InferenceSlot y lectura térmica best-effort
     let mut slot = InferenceSlot::new(0, "session-edge-1");

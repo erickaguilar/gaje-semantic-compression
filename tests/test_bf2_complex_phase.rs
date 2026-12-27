@@ -44,11 +44,21 @@ mod tests {
 
             println!(
                 "Base {} [{:02b}]: Formal=({:.4}, {:.4}), BF2=({:.4}, {:.4}) -> Error Max: {:.1e}",
-                label, bits, formal_r, formal_i, bf2_r, bf2_i, err_r.max(err_i)
+                label,
+                bits,
+                formal_r,
+                formal_i,
+                bf2_r,
+                bf2_i,
+                err_r.max(err_i)
             );
 
             assert!(err_r < 1e-6, "Error en componente real para {}", label);
-            assert!(err_i < 1e-6, "Error en componente imaginario para {}", label);
+            assert!(
+                err_i < 1e-6,
+                "Error en componente imaginario para {}",
+                label
+            );
         }
         println!("✅ Todos los cuadrantes cuaternarios coinciden bit a bit.");
     }
@@ -148,9 +158,18 @@ mod tests {
         }
         let softmax_duration = start_softmax.elapsed();
 
-        println!("\n=== COMPARATIVA DE PROYECCIÓN DE VOCABULARIO (Vocab={}) ===", vocab_size);
-        println!("⚡ Regla de Born (|Ψ|²):      {:>8.2?} (Zero exp, puras multiplicaciones)", born_duration);
-        println!("⏱️  Softmax Clásico (exp(z)): {:>8.2?} (Trascendental pesado)", softmax_duration);
+        println!(
+            "\n=== COMPARATIVA DE PROYECCIÓN DE VOCABULARIO (Vocab={}) ===",
+            vocab_size
+        );
+        println!(
+            "⚡ Regla de Born (|Ψ|²):      {:>8.2?} (Zero exp, puras multiplicaciones)",
+            born_duration
+        );
+        println!(
+            "⏱️  Softmax Clásico (exp(z)): {:>8.2?} (Trascendental pesado)",
+            softmax_duration
+        );
         let speedup = softmax_duration.as_nanos() as f64 / born_duration.as_nanos().max(1) as f64;
         println!("🚀 Aceleración en salida:    {:.2}x más rápido", speedup);
     }
@@ -226,9 +245,18 @@ mod tests {
         let mem_fp32 = ffn_dim * dim * 4 * 2; // 2 componentes f32
         let ratio = mem_fp32 as f32 / mem_bf2 as f32;
 
-        println!("Dimensiones Matriz: {} x {} ({} pesos complejos)", ffn_dim, dim, ffn_dim * dim);
+        println!(
+            "Dimensiones Matriz: {} x {} ({} pesos complejos)",
+            ffn_dim,
+            dim,
+            ffn_dim * dim
+        );
         println!("Memoria FP32 Denso: {:.2} KB", mem_fp32 as f32 / 1024.0);
-        println!("Memoria BF2-Complex: {:.2} KB (Tasa de compresión: {:.2}x)", mem_bf2 as f32 / 1024.0, ratio);
+        println!(
+            "Memoria BF2-Complex: {:.2} KB (Tasa de compresión: {:.2}x)",
+            mem_bf2 as f32 / 1024.0,
+            ratio
+        );
         println!("--------------------------------------------------------");
         println!("⏱️  FP32 Denso (Multiplicadores HW): {:>8.2?}", dur_fp32);
         println!("⚡ BF2-Complex Escalar (Zero-Mul):   {:>8.2?}", dur_bf2);
@@ -266,8 +294,14 @@ mod tests {
         let angle0 = yi[0].atan2(yr[0]);
         let angle1 = yi[1].atan2(yr[1]);
 
-        assert!((angle0 - orig_angles[0]).abs() < 1e-6, "Fase alterada en elemento 0");
-        assert!((angle1 - orig_angles[1]).abs() < 1e-6, "Fase alterada en elemento 1");
+        assert!(
+            (angle0 - orig_angles[0]).abs() < 1e-6,
+            "Fase alterada en elemento 0"
+        );
+        assert!(
+            (angle1 - orig_angles[1]).abs() < 1e-6,
+            "Fase alterada en elemento 1"
+        );
 
         // El tercero debe haber colapsado a 0.0 por estar bajo el umbral de ruido
         assert_eq!(yr[2], 0.0);

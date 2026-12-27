@@ -14,14 +14,20 @@ mod tests {
         let mut m2 = reader2.load_genomic().expect("Load Q2");
 
         // Evaluamos sobre 10 tokens distintos para asegurar que no sea un artefacto de token
-        let test_tokens = [100, 500, 1000, 1500, 2048, 5000, 10000, 25000, 50000, 100000];
+        let test_tokens = [
+            100, 500, 1000, 1500, 2048, 5000, 10000, 25000, 50000, 100000,
+        ];
 
         let n = |v: &[f32]| -> f32 { v.iter().map(|x| x * x).sum::<f32>().sqrt() };
         let dot = |a: &[f32], b: &[f32]| -> f32 { a.iter().zip(b).map(|(x, y)| x * y).sum() };
         let cos_sim = |a: &[f32], b: &[f32]| -> f32 {
             let na = n(a);
             let nb = n(b);
-            if na > 1e-12 && nb > 1e-12 { dot(a, b) / (na * nb) } else { 0.0 }
+            if na > 1e-12 && nb > 1e-12 {
+                dot(a, b) / (na * nb)
+            } else {
+                0.0
+            }
         };
 
         println!("\n=== TEST DE SUSTITUCIÓN CRUZADA EN CAPA 21 (N=10 TOKENS) ===");
@@ -64,8 +70,10 @@ mod tests {
             let c_hyb1 = cos_sim(&hybrid_hin2_d4, &h4_out);
             let c_hyb2 = cos_sim(&hybrid_hin4_d2, &h4_out);
 
-            println!("{:5} | {:9.4} | {:10.4} | {:10.4} | {:16.4} | {:29.4} | {:29.4}",
-                token_id, c_hin, c_d4, c_d2, c_orig, c_hyb1, c_hyb2);
+            println!(
+                "{:5} | {:9.4} | {:10.4} | {:10.4} | {:16.4} | {:29.4} | {:29.4}",
+                token_id, c_hin, c_d4, c_d2, c_orig, c_hyb1, c_hyb2
+            );
         }
     }
 }

@@ -51,9 +51,15 @@ mod tests {
         let path4 = "models/production/qwen2_5_0_5b.gaje";
         let path2 = "models/qwen2_5_0_5b_q2_0.flat";
 
-        println!("\n==================================================================================");
-        println!("🧬 GAJE HELIX — MATRIZ DE ABLACIÓN ASIMÉTRICA: ATENCIÓN (V1, V2) Y CAPAS TERMINALES");
-        println!("==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
+        println!(
+            "🧬 GAJE HELIX — MATRIZ DE ABLACIÓN ASIMÉTRICA: ATENCIÓN (V1, V2) Y CAPAS TERMINALES"
+        );
+        println!(
+            "=================================================================================="
+        );
 
         let reader4 = GajeFlatFileReader::open(path4).expect("Open Q4");
         let reader2 = GajeFlatFileReader::open(path2).expect("Open Q2");
@@ -63,7 +69,10 @@ mod tests {
         let token_ids: Vec<usize> = tokens_u32.into_iter().map(|t| t as usize).collect();
         let n_tokens = token_ids.len();
 
-        println!("📝 Corpus de prueba: {} tokens autoregresivos continuos.", n_tokens);
+        println!(
+            "📝 Corpus de prueba: {} tokens autoregresivos continuos.",
+            n_tokens
+        );
 
         // 1. Cargar Control Q4 y guardar sus activaciones por token y capa
         println!("\n[1/7] Ejecutando Control Q4_0 (Base de Verdad)...");
@@ -83,7 +92,10 @@ mod tests {
 
         // Definición de las variantes a evaluar:
         // Todas parten de una copia de Q2_0 y reciben trasplantes quirúrgicos desde m_ctrl
-        let variants: Vec<(&str, Box<dyn Fn(&mut _impl::nn::llm::GenomicLLM, &_impl::nn::llm::GenomicLLM)>)> = vec![
+        let variants: Vec<(
+            &str,
+            Box<dyn Fn(&mut _impl::nn::llm::GenomicLLM, &_impl::nn::llm::GenomicLLM)>,
+        )> = vec![
             (
                 "Pure Q2_0",
                 Box::new(|_cand, _ctrl| {
@@ -184,9 +196,13 @@ mod tests {
             ("Pos 50+ (Deep)", 50.min(n_tokens)..n_tokens),
         ];
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 1: SIMILARIDAD COSENO EN CUERPO (CAPA 10) POR VENTANA TEMPORAL");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
         print!("{:<32}", "Variante");
         for (w_name, _) in windows {
             print!(" | {:<16}", w_name);
@@ -209,9 +225,13 @@ mod tests {
             println!(" | {:<10.4}", median(l10));
         }
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 2: SIMILARIDAD COSENO EN SALIDA FINAL (CAPA 23) POR VENTANA TEMPORAL");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
         print!("{:<32}", "Variante");
         for (w_name, _) in windows {
             print!(" | {:<16}", w_name);
@@ -234,9 +254,13 @@ mod tests {
             println!(" | {:<10.4}", median(l23));
         }
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 3: PERFIL DETALLADO POR CAPA (MEDIANA EN CONTEXTO POS >= 5)");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
         print!("{:<32}", "Variante");
         for &l in &key_layers {
             print!(" | L{:<4}", l);
@@ -257,15 +281,27 @@ mod tests {
             println!();
         }
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 4: OVERHEAD DE PARÁMETROS Y BIT-DEPTH EFECTIVO ESTIMADO");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
         println!("• Pure Q2_0:                        2.000 bits/weight  (+0.0% overhead)");
-        println!("• V1 (Wq, Wk en Q4_0):              2.124 bits/weight  (+6.2% overhead en atención)");
-        println!("• V2 (Attn Wq,k,v,o en Q4_0):       2.246 bits/weight  (+12.3% overhead en atención)");
-        println!("• Terminal Only (Capas 21-23 Q4):   2.250 bits/weight  (+12.5% overhead en 3 bloques)");
+        println!(
+            "• V1 (Wq, Wk en Q4_0):              2.124 bits/weight  (+6.2% overhead en atención)"
+        );
+        println!(
+            "• V2 (Attn Wq,k,v,o en Q4_0):       2.246 bits/weight  (+12.3% overhead en atención)"
+        );
+        println!(
+            "• Terminal Only (Capas 21-23 Q4):   2.250 bits/weight  (+12.5% overhead en 3 bloques)"
+        );
         println!("• V1 + Terminal:                    2.344 bits/weight  (+17.2% overhead)");
         println!("• V2 + Terminal:                    2.441 bits/weight  (+22.0% overhead)");
-        println!("==================================================================================\n");
+        println!(
+            "==================================================================================\n"
+        );
     }
 }

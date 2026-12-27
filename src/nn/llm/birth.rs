@@ -54,7 +54,7 @@ pub fn create_born_q2_0_linear(out_features: usize, in_features: usize) -> Genom
             let mut qs = [0u8; 8];
             for k in 0..8 {
                 // Patrón ortogonal determinista derivado de índices espaciales
-                let idx0 = ((row * 31 + b * 7 + k * 4 + 0) % 4) as u8;
+                let idx0 = ((row * 31 + b * 7 + k * 4) % 4) as u8;
                 let idx1 = ((row * 31 + b * 7 + k * 4 + 1) % 4) as u8;
                 let idx2 = ((row * 31 + b * 7 + k * 4 + 2) % 4) as u8;
                 let idx3 = ((row * 31 + b * 7 + k * 4 + 3) % 4) as u8;
@@ -103,7 +103,7 @@ pub fn create_born_q4_0_linear(out_features: usize, in_features: usize) -> Genom
         for b in 0..n_blocks_per_row {
             let mut qs = [0u8; 16];
             for k in 0..16 {
-                let lo = ((row * 31 + b * 7 + k * 2 + 0) % 16) as u8;
+                let lo = ((row * 31 + b * 7 + k * 2) % 16) as u8;
                 let hi = ((row * 31 + b * 7 + k * 2 + 1) % 16) as u8;
                 qs[k] = lo | (hi << 4);
             }

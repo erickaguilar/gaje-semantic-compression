@@ -123,8 +123,10 @@ pub struct GmemMemoryIndex {
 
 impl GmemMemoryIndex {
     pub fn new(dim: u32) -> Self {
-        let mut header = GmemHeader::default();
-        header.dim = dim;
+        let header = GmemHeader {
+            dim,
+            ..GmemHeader::default()
+        };
         Self {
             header,
             entries: Vec::new(),
@@ -133,10 +135,12 @@ impl GmemMemoryIndex {
     }
 
     pub fn with_epoch(dim: u32, epoch_id: u64, parent_epoch: u64) -> Self {
-        let mut header = GmemHeader::default();
-        header.dim = dim;
-        header.epoch_id = epoch_id;
-        header.parent_epoch = parent_epoch;
+        let header = GmemHeader {
+            dim,
+            epoch_id,
+            parent_epoch,
+            ..GmemHeader::default()
+        };
         Self {
             header,
             entries: Vec::new(),

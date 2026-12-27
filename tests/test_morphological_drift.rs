@@ -98,7 +98,11 @@ fn test_morphological_drift_isolation() {
 
         let gen_u32: Vec<u32> = gen_tokens.into_iter().map(|t| t as u32).collect();
         let raw_reply = tokenizer.decode(&gen_u32, true).unwrap_or_default();
-        let clean = raw_reply.split("<|im_end|>").next().unwrap_or(&raw_reply).trim();
+        let clean = raw_reply
+            .split("<|im_end|>")
+            .next()
+            .unwrap_or(&raw_reply)
+            .trim();
 
         println!("-------------------------------------------------------");
         println!("📋 {}", tc.name);

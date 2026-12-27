@@ -9,10 +9,10 @@ use crate::core::gtok::ChatTemplate;
 use crate::core::tokenizer::GajeTokenizer;
 use crate::io::gmem::GmemMemoryIndex;
 use crate::nn::llm::GenomicLLM;
-use std::path::{Path, PathBuf};
-use std::time::Instant;
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum IslandNiche {
@@ -94,10 +94,7 @@ pub enum MemoryDecision {
         delta_top: f32,
     },
     #[serde(rename = "rejected_low_similarity")]
-    RejectedLowSimilarity {
-        top_sim: f32,
-        threshold: f32,
-    },
+    RejectedLowSimilarity { top_sim: f32, threshold: f32 },
     #[serde(rename = "rejected_entropy_gap")]
     RejectedEntropyGap {
         top_sim: f32,
@@ -201,13 +198,36 @@ impl IslandOrchestrator {
 
     /// Genera un identificador monotónico persistente sincronizado entre los 3 nichos.
     pub fn generate_next_id(&mut self) -> u64 {
-        let current_max = self.episodic.header.next_seq
+        let current_max = self
+            .episodic
+            .header
+            .next_seq
             .max(self.documental.header.next_seq)
             .max(self.conversational.header.next_seq);
         let next_val = if current_max == 0 {
-            let max_id = self.episodic.entries.iter().map(|e| e.id).max().unwrap_or(0)
-                .max(self.documental.entries.iter().map(|e| e.id).max().unwrap_or(0))
-                .max(self.conversational.entries.iter().map(|e| e.id).max().unwrap_or(0));
+            let max_id = self
+                .episodic
+                .entries
+                .iter()
+                .map(|e| e.id)
+                .max()
+                .unwrap_or(0)
+                .max(
+                    self.documental
+                        .entries
+                        .iter()
+                        .map(|e| e.id)
+                        .max()
+                        .unwrap_or(0),
+                )
+                .max(
+                    self.conversational
+                        .entries
+                        .iter()
+                        .map(|e| e.id)
+                        .max()
+                        .unwrap_or(0),
+                );
             (max_id + 1) as u32
         } else {
             current_max
@@ -291,10 +311,7 @@ impl IslandOrchestrator {
         }
 
         // Ordenar globalmente por ranking ponderado decreciente (prioridad evolutiva de nicho)
-        results.sort_by(|a, b| {
-            b.1.partial_cmp(&a.1)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        results.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         results.into_iter().map(|(res, _)| res).collect()
     }
 
@@ -396,7 +413,13 @@ impl IslandOrchestrator {
     }
 
     /// Registra un nuevo recuerdo aplicando desacoplamiento ortogonal según el nicho
-    pub fn add_memory_orthogonal(&mut self, niche: IslandNiche, id: u64, vector: &[f32], text: String) {
+    pub fn add_memory_orthogonal(
+        &mut self,
+        niche: IslandNiche,
+        id: u64,
+        vector: &[f32],
+        text: String,
+    ) {
         let projected = Self::project_niche_vector(niche, vector);
         self.add_memory(niche, id, projected, text);
     }
@@ -461,10 +484,7 @@ impl IslandOrchestrator {
             ));
         }
 
-        results.sort_by(|a, b| {
-            b.1.partial_cmp(&a.1)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        results.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         results.into_iter().map(|(res, _)| res).collect()
     }
 
@@ -600,10 +620,7 @@ impl IslandOrchestrator {
         if top_sim < threshold {
             return (
                 system_prompt.to_string(),
-                MemoryDecision::RejectedLowSimilarity {
-                    top_sim,
-                    threshold,
-                },
+                MemoryDecision::RejectedLowSimilarity { top_sim, threshold },
                 Vec::new(),
             );
         }
@@ -643,9 +660,7 @@ impl IslandOrchestrator {
                 IslandNiche::Documental => doc_min,
                 IslandNiche::Episodic | IslandNiche::Conversational => epi_min,
             };
-            if m.similarity >= niche_min
-                && m.similarity >= threshold
-                && m.similarity >= kwta_cutoff
+            if m.similarity >= niche_min && m.similarity >= threshold && m.similarity >= kwta_cutoff
             {
                 let prefix = match m.niche {
                     IslandNiche::Episodic => "[Memoria Episódica]",
@@ -664,18 +679,12 @@ impl IslandOrchestrator {
         if retrieved_facts.is_empty() {
             return (
                 system_prompt.to_string(),
-                MemoryDecision::RejectedLowSimilarity {
-                    top_sim,
-                    threshold,
-                },
+                MemoryDecision::RejectedLowSimilarity { top_sim, threshold },
                 Vec::new(),
             );
         }
 
-        let knowledge_block = format!(
-            "[Conocimiento Recuperado:\n{}]",
-            retrieved_facts.join("\n")
-        );
+        let knowledge_block = format!("[Conocimiento Recuperado:\n{}]", retrieved_facts.join("\n"));
         let effective_sys = if system_prompt.trim().is_empty() {
             knowledge_block
         } else {
@@ -915,9 +924,12 @@ impl IslandOrchestrator {
         let old_doc = std::mem::take(&mut self.documental.entries);
         let mut clean_doc = Vec::with_capacity(old_doc.len());
         for entry in old_doc {
-            let is_duplicate = clean_doc.iter().any(|existing: &crate::io::gmem::GmemEntry| {
-                crate::io::gmem::cosine_similarity(&existing.vector, &entry.vector) >= dedup_threshold
-            });
+            let is_duplicate = clean_doc
+                .iter()
+                .any(|existing: &crate::io::gmem::GmemEntry| {
+                    crate::io::gmem::cosine_similarity(&existing.vector, &entry.vector)
+                        >= dedup_threshold
+                });
             if is_duplicate {
                 pruned += 1;
             } else {
@@ -1028,11 +1040,7 @@ impl IslandOrchestrator {
     }
 
     /// Carga el orquestador de memoria vinculado al modelo o inicializa uno nuevo
-    pub fn load_paired_for_model(
-        model_path: &Path,
-        dim: u32,
-        threshold: f32,
-    ) -> (Self, PathBuf) {
+    pub fn load_paired_for_model(model_path: &Path, dim: u32, threshold: f32) -> (Self, PathBuf) {
         let mem_dir = Self::resolve_memory_dir(model_path);
         let mut orch = Self::new(dim);
         orch.min_similarity = threshold;
@@ -1049,7 +1057,10 @@ impl IslandOrchestrator {
         if mem_dir.is_dir() {
             let dir_str = mem_dir.to_string_lossy();
             if let Err(e) = orch.load_all(&dir_str) {
-                eprintln!("⚠️ [Island Memory] Error leyendo memoria en {:?}: {}", mem_dir, e);
+                eprintln!(
+                    "⚠️ [Island Memory] Error leyendo memoria en {:?}: {}",
+                    mem_dir, e
+                );
             } else {
                 let total = orch.episodic.entries.len()
                     + orch.documental.entries.len()
@@ -1341,7 +1352,10 @@ pub fn format_chat_prompt_from_template(
     match template {
         ChatTemplate::ChatML => {
             if !effective_sys_prompt.is_empty() {
-                full_prompt.push_str(&format!("<|im_start|>system\n{}<|im_end|>\n", effective_sys_prompt));
+                full_prompt.push_str(&format!(
+                    "<|im_start|>system\n{}<|im_end|>\n",
+                    effective_sys_prompt
+                ));
             }
             if let Some(hist) = history {
                 for msg in hist.iter().rev().take(6).rev() {
@@ -1399,9 +1413,16 @@ pub fn format_chat_prompt_from_template(
         ChatTemplate::Gemma => {
             if let Some(hist) = history {
                 for msg in hist.iter().rev().take(6).rev() {
-                    let role = if msg.role_str() == "assistant" { "model" } else { "user" };
+                    let role = if msg.role_str() == "assistant" {
+                        "model"
+                    } else {
+                        "user"
+                    };
                     let content = msg.text();
-                    full_prompt.push_str(&format!("<start_of_turn>{}\n{}<end_of_turn>\n", role, content));
+                    full_prompt.push_str(&format!(
+                        "<start_of_turn>{}\n{}<end_of_turn>\n",
+                        role, content
+                    ));
                 }
             }
             if !effective_sys_prompt.is_empty() {
@@ -1439,7 +1460,11 @@ pub fn format_chat_prompt_from_template(
             }
             if let Some(hist) = history {
                 for msg in hist.iter().rev().take(6).rev() {
-                    let role = if msg.role_str() == "assistant" { "Assistant" } else { "User" };
+                    let role = if msg.role_str() == "assistant" {
+                        "Assistant"
+                    } else {
+                        "User"
+                    };
                     let content = msg.text();
                     full_prompt.push_str(&format!("{}: {}\n", role, content));
                 }
@@ -1542,7 +1567,8 @@ pub fn configure_model_memory(
     }
 
     // 2. Modelos que requieren whitening: Qwen (896d) o Pico/Smol (576d)
-    let needs_whitening = stem.contains("qwen") || stem.contains("pico") || stem.contains("smol") || dim > 384;
+    let needs_whitening =
+        stem.contains("qwen") || stem.contains("pico") || stem.contains("smol") || dim > 384;
     let (whitened_tau, unwhitened_tau) = if stem.contains("qwen") || dim >= 896 {
         (0.33, 0.50)
     } else if stem.contains("pico") || stem.contains("smol") {
@@ -1586,7 +1612,8 @@ pub fn prepare_prompt_with_memory(
 ) -> (String, MemoryTelemetry) {
     // 1. Si la memoria no está habilitada explícitamente:
     if !config.use_memory {
-        let prompt = format_chat_prompt_from_template(template, system_prompt, user_message, history);
+        let prompt =
+            format_chat_prompt_from_template(template, system_prompt, user_message, history);
         return (
             prompt,
             MemoryTelemetry {
@@ -1607,7 +1634,8 @@ pub fn prepare_prompt_with_memory(
     let orch = match memory {
         Some(o) => o,
         None => {
-            let prompt = format_chat_prompt_from_template(template, system_prompt, user_message, history);
+            let prompt =
+                format_chat_prompt_from_template(template, system_prompt, user_message, history);
             return (
                 prompt,
                 MemoryTelemetry {
@@ -1627,7 +1655,8 @@ pub fn prepare_prompt_with_memory(
         + orch.documental.entries.len()
         + orch.conversational.entries.len();
     if total_entries == 0 {
-        let prompt = format_chat_prompt_from_template(template, system_prompt, user_message, history);
+        let prompt =
+            format_chat_prompt_from_template(template, system_prompt, user_message, history);
         return (
             prompt,
             MemoryTelemetry {
@@ -1646,7 +1675,8 @@ pub fn prepare_prompt_with_memory(
     let expected_dim = llm.dim();
     let memory_dim = orch.dim as usize;
     if memory_dim != expected_dim {
-        let prompt = format_chat_prompt_from_template(template, system_prompt, user_message, history);
+        let prompt =
+            format_chat_prompt_from_template(template, system_prompt, user_message, history);
         return (
             prompt,
             MemoryTelemetry {
@@ -1704,12 +1734,8 @@ pub fn prepare_prompt_with_memory(
         );
 
     // 7. Formateo de plantilla de chat nativa (ChatML, Llama3, etc.)
-    let full_prompt = format_chat_prompt_from_template(
-        template,
-        &effective_sys_prompt,
-        user_message,
-        history,
-    );
+    let full_prompt =
+        format_chat_prompt_from_template(template, &effective_sys_prompt, user_message, history);
 
     let latency_ms = t0.elapsed().as_secs_f64() as f32 * 1000.0;
     let state_str = decision.state_str().to_string();
@@ -1781,7 +1807,10 @@ mod tests {
         // Delta_top = 0.74 - 0.72 = 0.02 < 0.12 -> Ruido Difuso abortado por Entropy Gap
         let prompt = "¿Pregunta sobre tema desconocido?";
         let augmented = orch.build_augmented_prompt_from_matches(prompt, &matches, 100);
-        assert_eq!(augmented, prompt, "Debe abortar la inyección ante ruido difuso");
+        assert_eq!(
+            augmented, prompt,
+            "Debe abortar la inyección ante ruido difuso"
+        );
     }
 
     #[test]
@@ -1804,7 +1833,10 @@ mod tests {
         // Delta_top = 0.03 < 0.12 -> Competencia cerrada sin ganador claro: debe abortar
         let prompt = "¿Pregunta clave?";
         let augmented = orch.build_augmented_prompt_from_matches(prompt, &matches, 100);
-        assert_eq!(augmented, prompt, "Debe abortar la inyección ante competencia cerrada");
+        assert_eq!(
+            augmented, prompt,
+            "Debe abortar la inyección ante competencia cerrada"
+        );
 
         // Caso con margen claro: Delta_top = 0.92 - 0.70 = 0.22 >= 0.12 -> Ganador claro permitido
         let clear_matches = vec![
@@ -1846,7 +1878,10 @@ mod tests {
         let prompt = "¿Consulta?";
         let augmented = orch.build_augmented_prompt_from_matches(prompt, &matches, 100);
         assert!(augmented.contains("Recuerdo dominante"));
-        assert!(!augmented.contains("Recuerdo dominado"), "K-WTA debe podar el recuerdo dominado");
+        assert!(
+            !augmented.contains("Recuerdo dominado"),
+            "K-WTA debe podar el recuerdo dominado"
+        );
     }
 
     #[test]

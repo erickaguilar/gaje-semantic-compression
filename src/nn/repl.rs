@@ -91,11 +91,12 @@ pub fn run_repl(
 
     let (memory_threshold, memory_uses_whitening, memory_mu, memory_whitening_missing) =
         crate::compute::island::configure_model_memory(Path::new(&config.model_path), llm.dim());
-    let (mut memory_orch, memory_dir) = crate::compute::island::IslandOrchestrator::load_paired_for_model(
-        Path::new(&config.model_path),
-        llm.dim() as u32,
-        memory_threshold,
-    );
+    let (mut memory_orch, memory_dir) =
+        crate::compute::island::IslandOrchestrator::load_paired_for_model(
+            Path::new(&config.model_path),
+            llm.dim() as u32,
+            memory_threshold,
+        );
     let mut use_memory = false; // Modo "sin memoria" por defecto (Regla de Oro)
 
     let total_facts = memory_orch.documental.entries.len()
@@ -104,8 +105,7 @@ pub fn run_repl(
     if total_facts > 0 {
         println!(
             "🧠 Hipocampo Congénito: {} hechos activos en memoria asociativa (.gmem, τ*={:.2})",
-            total_facts,
-            memory_threshold
+            total_facts, memory_threshold
         );
     }
     println!();
@@ -156,16 +156,28 @@ pub fn run_repl(
             }
             "/memory" | "/memory status" => {
                 println!("\n🧠 Estado de Memoria Hipocampal:");
-                println!("   • Activa:              {}", if use_memory { "SÍ (on)" } else { "NO (off)" });
+                println!(
+                    "   • Activa:              {}",
+                    if use_memory { "SÍ (on)" } else { "NO (off)" }
+                );
                 println!("   • Directorio:          {:?}", memory_dir);
                 let total = memory_orch.episodic.entries.len()
                     + memory_orch.documental.entries.len()
                     + memory_orch.conversational.entries.len();
                 println!("   • Recuerdos cargados:  {}", total);
                 println!("   • Umbral τ*:           {:.2}", memory_threshold);
-                println!("   • Whitening:           {}", if memory_uses_whitening { "Activo (μ cargado)" } else { "Inactivo" });
+                println!(
+                    "   • Whitening:           {}",
+                    if memory_uses_whitening {
+                        "Activo (μ cargado)"
+                    } else {
+                        "Inactivo"
+                    }
+                );
                 if memory_whitening_missing {
-                    println!("   ⚠️ Aviso:              .mu.bin faltante/corrupto (Fallback Opción C)");
+                    println!(
+                        "   ⚠️ Aviso:              .mu.bin faltante/corrupto (Fallback Opción C)"
+                    );
                 }
                 println!("   💡 Tip: Usa `/memory on` o `/memory off` para cambiar el estado.\n");
                 continue;
@@ -186,7 +198,10 @@ pub fn run_repl(
                 println!("   • Turnos en Memoria:   {}", history.len());
                 println!("   • Temperatura:         {}", config.temperature);
                 println!("   • Repetition Penalty:  {}", config.repetition_penalty);
-                println!("   • Memoria Hipocampal:  {}\n", if use_memory { "Activa" } else { "Inactiva" });
+                println!(
+                    "   • Memoria Hipocampal:  {}\n",
+                    if use_memory { "Activa" } else { "Inactiva" }
+                );
                 continue;
             }
             _ => {}
@@ -226,9 +241,7 @@ pub fn run_repl(
         if use_memory {
             println!(
                 "🧠 [Memoria: {} | Inyectados: {} | Latencia: {:.1} ms]",
-                telemetry.state,
-                telemetry.facts_injected,
-                telemetry.latency_ms
+                telemetry.state, telemetry.facts_injected, telemetry.latency_ms
             );
         }
 
@@ -280,9 +293,9 @@ pub fn run_repl(
         if use_memory {
             let turn_id = (history.len() + 1) as u64;
             let entry_text = format!("U: {} | A: {}", input_trimmed, clean_reply);
-            let entry_vec = llm
-                .embed_text(&entry_text, &tokenizer)
-                .unwrap_or_else(|_| crate::compute::island::IslandOrchestrator::vector_from_text(&entry_text, llm.dim()));
+            let entry_vec = llm.embed_text(&entry_text, &tokenizer).unwrap_or_else(|_| {
+                crate::compute::island::IslandOrchestrator::vector_from_text(&entry_text, llm.dim())
+            });
             memory_orch.add_memory(
                 crate::compute::island::IslandNiche::Conversational,
                 turn_id,

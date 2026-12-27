@@ -171,7 +171,9 @@ mod tests {
             let _ = llm.forward_blocks_only(t);
         }
 
-        let mut last_logits = llm.forward_core(prompt_tokens[prompt_tokens.len() - 1], false).unwrap_or_default();
+        let mut last_logits = llm
+            .forward_core(prompt_tokens[prompt_tokens.len() - 1], false)
+            .unwrap_or_default();
         let mut generated = Vec::new();
         let mut stop_reason = "max_tokens".to_string();
         let mut top1_probs = Vec::new();
@@ -263,7 +265,9 @@ mod tests {
                 let mut h10 = Vec::new();
                 let mut h23 = Vec::new();
                 for l in 0..24 {
-                    h = llm.blocks[l].forward_core(h, prompt_tokens.len() + generated.len() - 1).unwrap();
+                    h = llm.blocks[l]
+                        .forward_core(h, prompt_tokens.len() + generated.len() - 1)
+                        .unwrap();
                     if l == 10 {
                         h10 = h.clone();
                     } else if l == 23 {
@@ -281,8 +285,16 @@ mod tests {
         }
 
         let elapsed = t0.elapsed().as_millis();
-        let mean_p = if top1_probs.is_empty() { 0.0 } else { top1_probs.iter().sum::<f32>() / top1_probs.len() as f32 };
-        let mean_ent = if entropies.is_empty() { 0.0 } else { entropies.iter().sum::<f32>() / entropies.len() as f32 };
+        let mean_p = if top1_probs.is_empty() {
+            0.0
+        } else {
+            top1_probs.iter().sum::<f32>() / top1_probs.len() as f32
+        };
+        let mean_ent = if entropies.is_empty() {
+            0.0
+        } else {
+            entropies.iter().sum::<f32>() / entropies.len() as f32
+        };
 
         GenOutput {
             tokens: generated,
@@ -299,9 +311,13 @@ mod tests {
         let path4 = "models/production/qwen2_5_0_5b.gaje";
         let path2 = "models/qwen2_5_0_5b_q2_0.flat";
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("🧬 GAJE HELIX — ARNÉS OFICIAL DE GENERACIÓN BILINGÜE Y COHERENCIA SOSTENIDA");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
 
         let reader4 = GajeFlatFileReader::open(path4).expect("Open Q4");
         let reader2 = GajeFlatFileReader::open(path2).expect("Open Q2");
@@ -391,7 +407,8 @@ mod tests {
                         m.blocks[l].v_gen = m_ctrl_base.blocks[l].v_gen.clone();
                         m.blocks[l].w_o = m_ctrl_base.blocks[l].w_o.clone();
 
-                        m.blocks[l].gate_gen = quantize_linear_to_3bit(&m_ctrl_base.blocks[l].gate_gen);
+                        m.blocks[l].gate_gen =
+                            quantize_linear_to_3bit(&m_ctrl_base.blocks[l].gate_gen);
                         m.blocks[l].up_gen = quantize_linear_to_3bit(&m_ctrl_base.blocks[l].up_gen);
                         m.blocks[l].w_down = quantize_linear_to_3bit(&m_ctrl_base.blocks[l].w_down);
                     }
@@ -429,7 +446,11 @@ mod tests {
                             matches += 1;
                         }
                     }
-                    let top5 = if comp_len > 0 { matches as f32 / comp_len as f32 } else { 0.0 };
+                    let top5 = if comp_len > 0 {
+                        matches as f32 / comp_len as f32
+                    } else {
+                        0.0
+                    };
                     (t1, top5)
                 };
 
@@ -505,9 +526,15 @@ mod tests {
                         ("q4_0_control", &out.hidden_states)
                     }
                 } else if *l_id == "LONG-EN" {
-                    ("q4_0_control", &q4_long_en_output.as_ref().unwrap().hidden_states)
+                    (
+                        "q4_0_control",
+                        &q4_long_en_output.as_ref().unwrap().hidden_states,
+                    )
                 } else {
-                    ("q4_0_control", &q4_long_zh_output.as_ref().unwrap().hidden_states)
+                    (
+                        "q4_0_control",
+                        &q4_long_zh_output.as_ref().unwrap().hidden_states,
+                    )
                 };
 
                 // Muestreo granular en [1, 5, 10, 25, 50, 100, 150, 200]
@@ -531,8 +558,16 @@ mod tests {
                     }
                 }
 
-                let mean_sc10 = if sc_l10_vals.is_empty() { 0.0 } else { sc_l10_vals.iter().sum::<f32>() / sc_l10_vals.len() as f32 };
-                let mean_sc23 = if sc_l23_vals.is_empty() { 0.0 } else { sc_l23_vals.iter().sum::<f32>() / sc_l23_vals.len() as f32 };
+                let mean_sc10 = if sc_l10_vals.is_empty() {
+                    0.0
+                } else {
+                    sc_l10_vals.iter().sum::<f32>() / sc_l10_vals.len() as f32
+                };
+                let mean_sc23 = if sc_l23_vals.is_empty() {
+                    0.0
+                } else {
+                    sc_l23_vals.iter().sum::<f32>() / sc_l23_vals.len() as f32
+                };
 
                 // Distinct-1 en los últimos 50 tokens
                 let last_50 = if out.tokens.len() > 50 {
@@ -601,17 +636,35 @@ mod tests {
         // =========================================================================
         // RESUMEN CONSOLIDADO EN TERMINAL
         // =========================================================================
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 1: PROMPTS CORTOS (AGREEMENT Y DEGENERACIÓN VS Q4_0)");
-        println!("==================================================================================");
-        println!("{:<25} | {:<12} | {:<12} | {:<12} | {:<12}", "Configuración", "Token1 Agree", "Top5 Agree", "Distinct-1", "Degeneradas");
+        println!(
+            "=================================================================================="
+        );
+        println!(
+            "{:<25} | {:<12} | {:<12} | {:<12} | {:<12}",
+            "Configuración", "Token1 Agree", "Top5 Agree", "Distinct-1", "Degeneradas"
+        );
         println!("{}", "-".repeat(85));
         for rep in &reports {
-            let t1_count = rep.short_prompts.iter().filter(|p| p.token_1_agreement_with_q4_0).count();
-            let top5_avg = rep.short_prompts.iter().map(|p| p.top_5_agreement).sum::<f32>() / rep.short_prompts.len() as f32;
-            let dist1_avg = rep.short_prompts.iter().map(|p| p.distinct_1).sum::<f32>() / rep.short_prompts.len() as f32;
+            let t1_count = rep
+                .short_prompts
+                .iter()
+                .filter(|p| p.token_1_agreement_with_q4_0)
+                .count();
+            let top5_avg = rep
+                .short_prompts
+                .iter()
+                .map(|p| p.top_5_agreement)
+                .sum::<f32>()
+                / rep.short_prompts.len() as f32;
+            let dist1_avg = rep.short_prompts.iter().map(|p| p.distinct_1).sum::<f32>()
+                / rep.short_prompts.len() as f32;
             let deg_count = rep.short_prompts.iter().filter(|p| p.is_degenerate).count();
-            println!("{:<25} | {:<12} | {:<12.4} | {:<12.4} | {:<12}",
+            println!(
+                "{:<25} | {:<12} | {:<12.4} | {:<12.4} | {:<12}",
                 rep.config,
                 format!("{}/{}", t1_count, rep.short_prompts.len()),
                 top5_avg,
@@ -620,40 +673,98 @@ mod tests {
             );
         }
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 2: DERIVA GRANULAR EN PROMPTS LARGOS (200 TOKENS)");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
         println!("Configuración: Var A (Attn Q4 + FFN 3-bit) vs Q4_0 Reference");
         let var_a_rep = &reports[3];
         for l_res in &var_a_rep.long_prompts {
-            println!("\n  [{}] {} (Foco Semántico Hits: {}/3 -> {})", l_res.id, l_res.stop_reason, l_res.semantic_focus_hits, l_res.semantic_focus_ok);
+            println!(
+                "\n  [{}] {} (Foco Semántico Hits: {}/3 -> {})",
+                l_res.id, l_res.stop_reason, l_res.semantic_focus_hits, l_res.semantic_focus_ok
+            );
             print!("    Posición : ");
-            for m in &l_res.milestones { print!("{:>7} ", m.token_pos); }
+            for m in &l_res.milestones {
+                print!("{:>7} ", m.token_pos);
+            }
             println!();
             print!("    Sc L10   : ");
-            for m in &l_res.milestones { print!("{:>7.4} ", m.sc_body_l10); }
+            for m in &l_res.milestones {
+                print!("{:>7.4} ", m.sc_body_l10);
+            }
             println!();
             print!("    Sc L23   : ");
-            for m in &l_res.milestones { print!("{:>7.4} ", m.sc_exit_l23); }
+            for m in &l_res.milestones {
+                print!("{:>7.4} ", m.sc_exit_l23);
+            }
             println!();
         }
 
-        println!("\n==================================================================================");
+        println!(
+            "\n=================================================================================="
+        );
         println!("📊 RESUMEN 3: VEREDICTO FORMAL DE ARBITRAJE");
-        println!("==================================================================================");
+        println!(
+            "=================================================================================="
+        );
         let var_a = &reports[3];
-        let t1_ratio = var_a.short_prompts.iter().filter(|p| p.token_1_agreement_with_q4_0).count() as f32 / var_a.short_prompts.len() as f32;
+        let t1_ratio = var_a
+            .short_prompts
+            .iter()
+            .filter(|p| p.token_1_agreement_with_q4_0)
+            .count() as f32
+            / var_a.short_prompts.len() as f32;
         let deg_short = var_a.short_prompts.iter().any(|p| p.is_degenerate);
         let deg_long = var_a.long_prompts.iter().any(|p| p.is_degenerate_last_50);
-        let det_ok = var_a.short_prompts.iter().all(|p| p.determinism_ok) && var_a.long_prompts.iter().all(|p| p.determinism_ok);
+        let det_ok = var_a.short_prompts.iter().all(|p| p.determinism_ok)
+            && var_a.long_prompts.iter().all(|p| p.determinism_ok);
         let focus_ok = var_a.long_prompts.iter().all(|p| p.semantic_focus_ok);
-        let sc_ok = var_a.long_prompts.iter().all(|p| p.milestones.iter().all(|m| m.sc_body_l10 >= 0.85 && m.sc_exit_l23 >= 0.85));
+        let sc_ok = var_a.long_prompts.iter().all(|p| {
+            p.milestones
+                .iter()
+                .all(|m| m.sc_body_l10 >= 0.85 && m.sc_exit_l23 >= 0.85)
+        });
 
-        println!("• Token-1 Agreement (Cortos)  : {:.1}% (Meta: >= 80%)", t1_ratio * 100.0);
-        println!("• Determinismo (T=0.0)         : {}", if det_ok { "✅ CUMPLE (100% Determinista)" } else { "❌ FALLO" });
-        println!("• Foco Semántico en Cola      : {}", if focus_ok { "✅ CUMPLE (Keywords presentes)" } else { "❌ FALLO" });
-        println!("• Ausencia de Degeneración     : {}", if !deg_short && !deg_long { "✅ CUMPLE (Cero bucles)" } else { "❌ FALLO" });
-        println!("• Estabilidad Angular S_c      : {}", if sc_ok { "✅ CUMPLE (S_c >= 0.85 sostenido)" } else { "❌ FALLO" });
+        println!(
+            "• Token-1 Agreement (Cortos)  : {:.1}% (Meta: >= 80%)",
+            t1_ratio * 100.0
+        );
+        println!(
+            "• Determinismo (T=0.0)         : {}",
+            if det_ok {
+                "✅ CUMPLE (100% Determinista)"
+            } else {
+                "❌ FALLO"
+            }
+        );
+        println!(
+            "• Foco Semántico en Cola      : {}",
+            if focus_ok {
+                "✅ CUMPLE (Keywords presentes)"
+            } else {
+                "❌ FALLO"
+            }
+        );
+        println!(
+            "• Ausencia de Degeneración     : {}",
+            if !deg_short && !deg_long {
+                "✅ CUMPLE (Cero bucles)"
+            } else {
+                "❌ FALLO"
+            }
+        );
+        println!(
+            "• Estabilidad Angular S_c      : {}",
+            if sc_ok {
+                "✅ CUMPLE (S_c >= 0.85 sostenido)"
+            } else {
+                "❌ FALLO"
+            }
+        );
 
         if t1_ratio >= 0.80 && det_ok && focus_ok && !deg_short && !deg_long && sc_ok {
             println!("\n🏆 VEREDICTO FINAL: APROBADO TOTAL -> IMPLEMENTAR Q3_0Block.");
@@ -662,6 +773,8 @@ mod tests {
         } else {
             println!("\n❌ VEREDICTO FINAL: RECHAZADO -> Q4_0 es el piso real.");
         }
-        println!("==================================================================================\n");
+        println!(
+            "==================================================================================\n"
+        );
     }
 }

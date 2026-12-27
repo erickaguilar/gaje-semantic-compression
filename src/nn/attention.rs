@@ -225,7 +225,15 @@ impl GenomicAttention {
             v_buf.resize(n_head_kv * head_dim, 0.0);
         }
 
-        apply_rope_heads_f64(&mut q_rope, n_head, head_dim, pos, rope_base, is_split, false);
+        apply_rope_heads_f64(
+            &mut q_rope,
+            n_head,
+            head_dim,
+            pos,
+            rope_base,
+            is_split,
+            false,
+        );
         apply_rope_heads_f64(
             &mut k_rope,
             n_head_kv,
@@ -468,7 +476,10 @@ impl GenomicAttention {
         let heads_out: Vec<(Vec<f32>, Vec<f32>)> = if n_head * seq_len < 4096 {
             (0..n_head).map(compute_head_cached).collect()
         } else {
-            (0..n_head).into_par_iter().map(compute_head_cached).collect()
+            (0..n_head)
+                .into_par_iter()
+                .map(compute_head_cached)
+                .collect()
         };
 
         let mut attn_out = vec![0.0f32; n_head * head_dim];
@@ -705,7 +716,15 @@ impl MlaAttention {
         let is_split = self.rope_style == "split";
 
         // Rotar queries rope por cabeza y k_rope compartido (precisión f64)
-        apply_rope_heads_f64(&mut q_rope_rot, n_head, rope_dim, pos, rope_base, is_split, false);
+        apply_rope_heads_f64(
+            &mut q_rope_rot,
+            n_head,
+            rope_dim,
+            pos,
+            rope_base,
+            is_split,
+            false,
+        );
         apply_rope_heads_f64(&mut k_rope, 1, rope_dim, pos, rope_base, is_split, false);
 
         // 2. Guardar en caché latente (zero-copy / mínimo consumo)

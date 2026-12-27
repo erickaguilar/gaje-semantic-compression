@@ -1,9 +1,9 @@
 #[cfg(test)]
 mod tests {
+    use _impl::core::gtok::GtokNativeTokenizer;
     use _impl::io::flat_reader::GajeFlatFileReader;
     use _impl::io::gmem::GmemMemoryIndex;
     use _impl::nn::llm::GenomicLLM;
-    use _impl::core::gtok::GtokNativeTokenizer;
     use std::time::Instant;
 
     #[derive(Clone)]
@@ -65,7 +65,6 @@ mod tests {
                 correct_pattern: r"(?i)\bbern\b",
                 distractor_pattern: Some(r"(?i)\bzurich\b|\bgeneva\b"),
             },
-
             // 🔬 Ciencia y Constantes Físicas (5 prompts)
             PromptTestCase {
                 id: 6,
@@ -112,7 +111,6 @@ mod tests {
                 correct_pattern: r"(?i)\bnitrogen\b|N2",
                 distractor_pattern: Some(r"(?i)\boxygen\b|\bcarbon\b|\bargon\b"),
             },
-
             // 🪐 Astronomía y Sistema Solar (5 prompts)
             PromptTestCase {
                 id: 11,
@@ -159,7 +157,6 @@ mod tests {
                 correct_pattern: r"(?i)\bvenus\b",
                 distractor_pattern: Some(r"(?i)\bmars\b|\bmercury\b|\bjupiter\b"),
             },
-
             // 📜 Historia y Números Canónicos (5 prompts)
             PromptTestCase {
                 id: 16,
@@ -209,7 +206,11 @@ mod tests {
         ]
     }
 
-    fn check_answer(response_text: &str, correct_pattern: &str, distractor_pattern: Option<&str>) -> bool {
+    fn check_answer(
+        response_text: &str,
+        correct_pattern: &str,
+        distractor_pattern: Option<&str>,
+    ) -> bool {
         let re_correct = regex::Regex::new(correct_pattern).unwrap();
         if let Some(correct_mat) = re_correct.find(response_text) {
             let correct_pos = correct_mat.start();
@@ -251,9 +252,14 @@ mod tests {
                 "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n",
                 tc.question
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            let output_ids = model.generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
@@ -265,8 +271,14 @@ mod tests {
             }
 
             let status_emoji = if is_hit { "✅ ACIERTO" } else { "❌ FALLO  " };
-            println!("[{:02}/20] {} [{}] Q: {}", tc.id, status_emoji, tc.domain, tc.question);
-            println!("       A Output: \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "[{:02}/20] {} [{}] Q: {}",
+                tc.id, status_emoji, tc.domain, tc.question
+            );
+            println!(
+                "       A Output: \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -275,7 +287,11 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — CONDICIÓN A (BASELINE DIRECTO)");
         println!("========================================================");
-        println!("Aciertos Válidos:            {} / {}", correct_count, test_cases.len());
+        println!(
+            "Aciertos Válidos:            {} / {}",
+            correct_count,
+            test_cases.len()
+        );
         println!("Exactitud Condición A:       {:.1}%", accuracy_pct);
         println!("Tiempo Total:                {:.2?}", elapsed);
         println!("========================================================\n");
@@ -306,16 +322,23 @@ mod tests {
                 "<|im_start|>user\n{} Please think step by step before answering.<|im_end|>\n<|im_start|>assistant\nThinking Process: ",
                 tc.question
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
             // max_tokens = 60 para permitir que el razonamiento se desarrolle y emita conclusión
-            let output_ids = model.generate_native_core(input_ids, 60, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 60, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
             let response_text = tokenizer.decode(&output_u32);
 
-            if response_text.to_lowercase().contains("[query:") || response_text.to_lowercase().contains("query:") {
+            if response_text.to_lowercase().contains("[query:")
+                || response_text.to_lowercase().contains("query:")
+            {
                 spontaneous_query_count += 1;
             }
 
@@ -325,8 +348,14 @@ mod tests {
             }
 
             let status_emoji = if is_hit { "✅ ACIERTO" } else { "❌ FALLO  " };
-            println!("[{:02}/20] {} [{}] Q: {}", tc.id, status_emoji, tc.domain, tc.question);
-            println!("       CoT Output: \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "[{:02}/20] {} [{}] Q: {}",
+                tc.id, status_emoji, tc.domain, tc.question
+            );
+            println!(
+                "       CoT Output: \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -335,9 +364,19 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — CONDICIÓN B (CoT LIBRE SIN MEMORIA)");
         println!("========================================================");
-        println!("Aciertos Válidos:            {} / {}", correct_count, test_cases.len());
-        println!("Exactitud Condición B:       {:.1}% (Baseline A fue 30.0%)", accuracy_pct);
-        println!("Queries Espontáneas [QUERY]: {} / 20", spontaneous_query_count);
+        println!(
+            "Aciertos Válidos:            {} / {}",
+            correct_count,
+            test_cases.len()
+        );
+        println!(
+            "Exactitud Condición B:       {:.1}% (Baseline A fue 30.0%)",
+            accuracy_pct
+        );
+        println!(
+            "Queries Espontáneas [QUERY]: {} / 20",
+            spontaneous_query_count
+        );
         println!("Tiempo Total:                {:.2?}", elapsed);
         println!("========================================================\n");
     }
@@ -366,9 +405,14 @@ mod tests {
                 "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n[THINKING] [QUERY: {}] -> {}\n[ANSWER] ",
                 tc.question, tc.query_term, tc.fact
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            let output_ids = model.generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
@@ -380,8 +424,14 @@ mod tests {
             }
 
             let status_emoji = if is_hit { "✅ ACIERTO" } else { "❌ FALLO  " };
-            println!("[{:02}/20] {} [{}] Q: {}", tc.id, status_emoji, tc.domain, tc.question);
-            println!("       C Output: \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "[{:02}/20] {} [{}] Q: {}",
+                tc.id, status_emoji, tc.domain, tc.question
+            );
+            println!(
+                "       C Output: \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -390,7 +440,11 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — CONDICIÓN C (CoT + HECHO FORZADO)");
         println!("========================================================");
-        println!("Aciertos Válidos:            {} / {}", correct_count, test_cases.len());
+        println!(
+            "Aciertos Válidos:            {} / {}",
+            correct_count,
+            test_cases.len()
+        );
         println!("Exactitud Condición C:       {:.1}%", accuracy_pct);
         println!("Tiempo Total:                {:.2?}", elapsed);
         println!("========================================================\n");
@@ -420,9 +474,14 @@ mod tests {
                 "<|im_start|>system\nKnowledge: {}<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n",
                 tc.fact, tc.question
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            let output_ids = model.generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
@@ -434,8 +493,14 @@ mod tests {
             }
 
             let status_emoji = if is_hit { "✅ ACIERTO" } else { "❌ FALLO  " };
-            println!("[{:02}/20] {} [{}] Q: {}", tc.id, status_emoji, tc.domain, tc.question);
-            println!("       D Output: \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "[{:02}/20] {} [{}] Q: {}",
+                tc.id, status_emoji, tc.domain, tc.question
+            );
+            println!(
+                "       D Output: \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -444,7 +509,11 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — CONDICIÓN D (CONTEXTO DIRECTO SIN CoT)");
         println!("========================================================");
-        println!("Aciertos Válidos:            {} / {}", correct_count, test_cases.len());
+        println!(
+            "Aciertos Válidos:            {} / {}",
+            correct_count,
+            test_cases.len()
+        );
         println!("Exactitud Condición D:       {:.1}%", accuracy_pct);
         println!("Tiempo Total:                {:.2?}", elapsed);
         println!("========================================================\n");
@@ -474,9 +543,14 @@ mod tests {
                 "<|im_start|>system\n[THINKING] [QUERY: {}] -> {}\n[ANSWER]<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n",
                 tc.query_term, tc.fact, tc.question
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            let output_ids = model.generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
@@ -488,8 +562,14 @@ mod tests {
             }
 
             let status_emoji = if is_hit { "✅ ACIERTO" } else { "❌ FALLO  " };
-            println!("[{:02}/20] {} [{}] Q: {}", tc.id, status_emoji, tc.domain, tc.question);
-            println!("       C5 Output: \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "[{:02}/20] {} [{}] Q: {}",
+                tc.id, status_emoji, tc.domain, tc.question
+            );
+            println!(
+                "       C5 Output: \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -498,7 +578,11 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — CONDICIÓN C5 (SYSTEM + FORMATO CoT)");
         println!("========================================================");
-        println!("Aciertos Válidos:            {} / {}", correct_count, test_cases.len());
+        println!(
+            "Aciertos Válidos:            {} / {}",
+            correct_count,
+            test_cases.len()
+        );
         println!("Exactitud Condición C5:      {:.1}%", accuracy_pct);
         println!("Tiempo Total:                {:.2?}", elapsed);
         println!("========================================================\n");
@@ -528,9 +612,14 @@ mod tests {
                 "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n{}\nAnswer: ",
                 tc.question, tc.fact
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            let output_ids = model.generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
@@ -542,8 +631,14 @@ mod tests {
             }
 
             let status_emoji = if is_hit { "✅ ACIERTO" } else { "❌ FALLO  " };
-            println!("[{:02}/20] {} [{}] Q: {}", tc.id, status_emoji, tc.domain, tc.question);
-            println!("       C4 Output: \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "[{:02}/20] {} [{}] Q: {}",
+                tc.id, status_emoji, tc.domain, tc.question
+            );
+            println!(
+                "       C4 Output: \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -552,7 +647,11 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — CONDICIÓN C4 (ASSISTANT PLANO)");
         println!("========================================================");
-        println!("Aciertos Válidos:            {} / {}", correct_count, test_cases.len());
+        println!(
+            "Aciertos Válidos:            {} / {}",
+            correct_count,
+            test_cases.len()
+        );
         println!("Exactitud Condición C4:      {:.1}%", accuracy_pct);
         println!("Tiempo Total:                {:.2?}", elapsed);
         println!("========================================================\n");
@@ -582,9 +681,14 @@ mod tests {
                 "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\nFact: {}\nAnswer: ",
                 tc.question, tc.fact
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            let output_ids = model.generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
@@ -596,8 +700,14 @@ mod tests {
             }
 
             let status_emoji = if is_hit { "✅ ACIERTO" } else { "❌ FALLO  " };
-            println!("[{:02}/20] {} [{}] Q: {}", tc.id, status_emoji, tc.domain, tc.question);
-            println!("       C3 Output: \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "[{:02}/20] {} [{}] Q: {}",
+                tc.id, status_emoji, tc.domain, tc.question
+            );
+            println!(
+                "       C3 Output: \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -606,7 +716,11 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — CONDICIÓN C3 (ESTRUCTURA SIN TAGS)");
         println!("========================================================");
-        println!("Aciertos Válidos:            {} / {}", correct_count, test_cases.len());
+        println!(
+            "Aciertos Válidos:            {} / {}",
+            correct_count,
+            test_cases.len()
+        );
         println!("Exactitud Condición C3:      {:.1}%", accuracy_pct);
         println!("Tiempo Total:                {:.2?}", elapsed);
         println!("========================================================\n");
@@ -636,9 +750,14 @@ mod tests {
                 "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n[QUERY: {}] -> {}\n[ANSWER] ",
                 tc.question, tc.query_term, tc.fact
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            let output_ids = model.generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
@@ -650,8 +769,14 @@ mod tests {
             }
 
             let status_emoji = if is_hit { "✅ ACIERTO" } else { "❌ FALLO  " };
-            println!("[{:02}/20] {} [{}] Q: {}", tc.id, status_emoji, tc.domain, tc.question);
-            println!("       C2 Output: \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "[{:02}/20] {} [{}] Q: {}",
+                tc.id, status_emoji, tc.domain, tc.question
+            );
+            println!(
+                "       C2 Output: \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -660,7 +785,11 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — CONDICIÓN C2 (TAGS SIN THINKING)");
         println!("========================================================");
-        println!("Aciertos Válidos:            {} / {}", correct_count, test_cases.len());
+        println!(
+            "Aciertos Válidos:            {} / {}",
+            correct_count,
+            test_cases.len()
+        );
         println!("Exactitud Condición C2:      {:.1}%", accuracy_pct);
         println!("Tiempo Total:                {:.2?}", elapsed);
         println!("========================================================\n");
@@ -680,9 +809,37 @@ mod tests {
         let is_stopword = |w: &str| -> bool {
             matches!(
                 w,
-                "de" | "la" | "el" | "en" | "es" | "y" | "a" | "un" | "una" | "unos" | "unas"
-                    | "con" | "por" | "para" | "que" | "del" | "los" | "las" | "the" | "is"
-                    | "of" | "and" | "in" | "to" | "," | "." | ";" | ":" | "¿" | "?" | "!" | "¡"
+                "de" | "la"
+                    | "el"
+                    | "en"
+                    | "es"
+                    | "y"
+                    | "a"
+                    | "un"
+                    | "una"
+                    | "unos"
+                    | "unas"
+                    | "con"
+                    | "por"
+                    | "para"
+                    | "que"
+                    | "del"
+                    | "los"
+                    | "las"
+                    | "the"
+                    | "is"
+                    | "of"
+                    | "and"
+                    | "in"
+                    | "to"
+                    | ","
+                    | "."
+                    | ";"
+                    | ":"
+                    | "¿"
+                    | "?"
+                    | "!"
+                    | "¡"
             )
         };
 
@@ -692,7 +849,11 @@ mod tests {
                 continue;
             }
             let tok_str = tokenizer.decode(&[tok_u32]).trim().to_lowercase();
-            let w = if is_stopword(&tok_str) { 0.15f32 } else { 1.0f32 };
+            let w = if is_stopword(&tok_str) {
+                0.15f32
+            } else {
+                1.0f32
+            };
 
             if let Ok(emb) = model.get_token_embedding(tok) {
                 if emb.len() == dim {
@@ -744,13 +905,19 @@ mod tests {
         let dim = model.dim() as u32;
         let mut memory_index = GmemMemoryIndex::new(dim);
 
-        println!("📥 1. Ingestando los 20 hechos en .gmem usando embed_text_gtok ({}d)...", dim);
+        println!(
+            "📥 1. Ingestando los 20 hechos en .gmem usando embed_text_gtok ({}d)...",
+            dim
+        );
         let t_embed_start = Instant::now();
         for tc in &test_cases {
             let vec = embed_text_gtok(tc.fact, &model, &tokenizer);
             memory_index.add_entry(tc.id as u64, vec, tc.fact.to_string());
         }
-        println!("   ✅ Ingesta completada en {:.2?}\n", t_embed_start.elapsed());
+        println!(
+            "   ✅ Ingesta completada en {:.2?}\n",
+            t_embed_start.elapsed()
+        );
 
         let mut retrieval_hits = 0;
         let mut generation_hits = 0;
@@ -775,20 +942,30 @@ mod tests {
                 "<|im_start|>system\nKnowledge: {}<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n",
                 retrieved_entry.text, tc.question
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            let output_ids = model.generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
             let response_text = tokenizer.decode(&output_u32);
 
-            let is_gen_hit = check_answer(&response_text, tc.correct_pattern, tc.distractor_pattern);
+            let is_gen_hit =
+                check_answer(&response_text, tc.correct_pattern, tc.distractor_pattern);
             if is_gen_hit {
                 generation_hits += 1;
             }
 
-            let ret_emoji = if is_retrieval_correct { "🎯 MATCH" } else { "⚠️ MISS " };
+            let ret_emoji = if is_retrieval_correct {
+                "🎯 MATCH"
+            } else {
+                "⚠️ MISS "
+            };
             let gen_emoji = if is_gen_hit { "✅ HIT " } else { "❌ MISS" };
 
             println!(
@@ -796,7 +973,10 @@ mod tests {
                 tc.id, ret_emoji, sim, gen_emoji, tc.domain, tc.question
             );
             println!("       Retrieved: \"{}\"", retrieved_entry.text);
-            println!("       Output:    \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "       Output:    \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -806,8 +986,18 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — RAG E2E REAL (.GMEM + GENERACIÓN LIBRE)");
         println!("========================================================");
-        println!("Top-1 Retrieval Recall (.gmem): {} / {} ({:.1}%)", retrieval_hits, test_cases.len(), ret_pct);
-        println!("Exactitud Generación E2E (LLM): {} / {} ({:.1}%)", generation_hits, test_cases.len(), gen_pct);
+        println!(
+            "Top-1 Retrieval Recall (.gmem): {} / {} ({:.1}%)",
+            retrieval_hits,
+            test_cases.len(),
+            ret_pct
+        );
+        println!(
+            "Exactitud Generación E2E (LLM): {} / {} ({:.1}%)",
+            generation_hits,
+            test_cases.len(),
+            gen_pct
+        );
         println!("Tiempo Total:                   {:.2?}", elapsed);
         println!("========================================================\n");
     }
@@ -854,15 +1044,21 @@ mod tests {
                 "<|im_start|>system\nKnowledge: {}<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\nAnswer: ",
                 retrieved_entry.text, tc.question
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            let output_ids = model.generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
             let response_text = tokenizer.decode(&output_u32);
 
-            let is_gen_hit = check_answer(&response_text, tc.correct_pattern, tc.distractor_pattern);
+            let is_gen_hit =
+                check_answer(&response_text, tc.correct_pattern, tc.distractor_pattern);
             if is_gen_hit {
                 generation_hits += 1;
                 if paralysis_ids.contains(&tc.id) {
@@ -875,7 +1071,10 @@ mod tests {
                 "[{:02}/20] {} [{}] Q: {}",
                 tc.id, gen_emoji, tc.domain, tc.question
             );
-            println!("       Output: \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "       Output: \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -884,8 +1083,16 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — RAG CON PREFIJO NEUTRO \"Answer: \"");
         println!("========================================================");
-        println!("Exactitud Generación:           {} / {} ({:.1}%)", generation_hits, test_cases.len(), gen_pct);
-        println!("Casos Parálisis Recuperados:    {} / 4", recovered_paralysis_count);
+        println!(
+            "Exactitud Generación:           {} / {} ({:.1}%)",
+            generation_hits,
+            test_cases.len(),
+            gen_pct
+        );
+        println!(
+            "Casos Parálisis Recuperados:    {} / 4",
+            recovered_paralysis_count
+        );
         println!("Tiempo Total:                   {:.2?}", elapsed);
         println!("========================================================\n");
     }
@@ -909,19 +1116,27 @@ mod tests {
         let dim = model.dim() as u32;
         let mut memory_index = GmemMemoryIndex::new(dim);
 
-        println!("📥 1. Ingestando los 20 hechos en .gmem usando embed_text_gtok ({}d)...", dim);
+        println!(
+            "📥 1. Ingestando los 20 hechos en .gmem usando embed_text_gtok ({}d)...",
+            dim
+        );
         let t_embed_start = Instant::now();
         for tc in &test_cases {
             let vec = embed_text_gtok(tc.fact, &model, &tokenizer);
             memory_index.add_entry(tc.id as u64, vec, tc.fact.to_string());
         }
-        println!("   ✅ Ingesta completada en {:.2?}\n", t_embed_start.elapsed());
+        println!(
+            "   ✅ Ingesta completada en {:.2?}\n",
+            t_embed_start.elapsed()
+        );
 
         let mut retrieval_hits = 0;
         let mut generation_hits = 0;
         let total_start = Instant::now();
 
-        println!("🔍 2. Ejecutando Retrieval Vectorial y Generación con Marcador Neutro 'Answer: '...");
+        println!(
+            "🔍 2. Ejecutando Retrieval Vectorial y Generación con Marcador Neutro 'Answer: '..."
+        );
         for tc in &test_cases {
             let q_vec = embed_text_gtok(tc.question, &model, &tokenizer);
             let matches = memory_index.search_top_k(&q_vec, 1);
@@ -939,27 +1154,40 @@ mod tests {
                 "<|im_start|>system\nKnowledge: {}<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\nAnswer: ",
                 retrieved_entry.text, tc.question
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            let output_ids = model.generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
+            let output_ids = model
+                .generate_native_core(input_ids, 25, 0.0, 1.15, stop_tokens.clone())
                 .expect("Generation failed");
 
             let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
             let response_text = tokenizer.decode(&output_u32);
 
-            let is_gen_hit = check_answer(&response_text, tc.correct_pattern, tc.distractor_pattern);
+            let is_gen_hit =
+                check_answer(&response_text, tc.correct_pattern, tc.distractor_pattern);
             if is_gen_hit {
                 generation_hits += 1;
             }
 
-            let ret_emoji = if is_ret_hit { "🎯 MATCH" } else { "⚠️ MISS " };
+            let ret_emoji = if is_ret_hit {
+                "🎯 MATCH"
+            } else {
+                "⚠️ MISS "
+            };
             let gen_emoji = if is_gen_hit { "✅ HIT " } else { "❌ MISS" };
             println!(
                 "[{:02}/20] Ret: {} (sim: {:.3}) | Gen: {} [{}] Q: {}",
                 tc.id, ret_emoji, sim, gen_emoji, tc.domain, tc.question
             );
             println!("       Retrieved: \"{}\"", retrieved_entry.text);
-            println!("       Output:    \"{}\"", response_text.trim().replace('\n', " "));
+            println!(
+                "       Output:    \"{}\"",
+                response_text.trim().replace('\n', " ")
+            );
         }
 
         let elapsed = total_start.elapsed();
@@ -969,8 +1197,18 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN FINAL — QWEN 2.5 1.5B (RAG REAL + PREFIJO NEUTRO)");
         println!("========================================================");
-        println!("Top-1 Retrieval Recall (.gmem): {} / {} ({:.1}%)", retrieval_hits, test_cases.len(), ret_pct);
-        println!("Exactitud Generación E2E (1.5B): {} / {} ({:.1}%)", generation_hits, test_cases.len(), gen_pct);
+        println!(
+            "Top-1 Retrieval Recall (.gmem): {} / {} ({:.1}%)",
+            retrieval_hits,
+            test_cases.len(),
+            ret_pct
+        );
+        println!(
+            "Exactitud Generación E2E (1.5B): {} / {} ({:.1}%)",
+            generation_hits,
+            test_cases.len(),
+            gen_pct
+        );
         println!("Tiempo Total:                   {:.2?}", elapsed);
         println!("========================================================\n");
     }
@@ -987,7 +1225,10 @@ mod tests {
 
         let all_cases = get_test_cases();
         let target_ids = vec![13, 14, 15, 1, 16, 20];
-        let test_cases: Vec<_> = all_cases.into_iter().filter(|tc| target_ids.contains(&tc.id)).collect();
+        let test_cases: Vec<_> = all_cases
+            .into_iter()
+            .filter(|tc| target_ids.contains(&tc.id))
+            .collect();
 
         let path = "models/production/qwen2_5_1_5b.gaje";
         let reader = GajeFlatFileReader::open(path).expect("Open Qwen 1.5B Q4_0");
@@ -1012,7 +1253,11 @@ mod tests {
 
         for tc in &test_cases {
             let is_typo_case = matches!(tc.id, 13 | 14 | 15);
-            let category_label = if is_typo_case { "TYPO TARGET" } else { "CONTROL    " };
+            let category_label = if is_typo_case {
+                "TYPO TARGET"
+            } else {
+                "CONTROL    "
+            };
 
             let q_vec = embed_text_gtok(tc.question, &model, &tokenizer);
             let matches = memory_index.search_top_k(&q_vec, 1);
@@ -1022,36 +1267,56 @@ mod tests {
                 "<|im_start|>system\nKnowledge: {}<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\nAnswer: ",
                 retrieved_entry.text, tc.question
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            println!("\n[{}] ID {:02} [{}]: \"{}\"", category_label, tc.id, tc.domain, tc.question);
+            println!(
+                "\n[{}] ID {:02} [{}]: \"{}\"",
+                category_label, tc.id, tc.domain, tc.question
+            );
             println!("  Fact: \"{}\"", retrieved_entry.text);
 
             for pass in 1..=num_passes {
-                let output_ids = model.generate_native_with_sampler(
-                    input_ids.clone(),
-                    25,
-                    0.2, // Temperature
-                    5,   // Top-K
-                    0.9, // Top-P
-                    1.15,// Repetition penalty
-                    stop_tokens.clone(),
-                ).expect("Generation failed");
+                let output_ids = model
+                    .generate_native_with_sampler(
+                        input_ids.clone(),
+                        25,
+                        0.2,  // Temperature
+                        5,    // Top-K
+                        0.9,  // Top-P
+                        1.15, // Repetition penalty
+                        stop_tokens.clone(),
+                    )
+                    .expect("Generation failed");
 
                 let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
                 let response_text = tokenizer.decode(&output_u32);
-                let is_hit = check_answer(&response_text, tc.correct_pattern, tc.distractor_pattern);
+                let is_hit =
+                    check_answer(&response_text, tc.correct_pattern, tc.distractor_pattern);
 
                 if is_typo_case {
                     typo_total += 1;
-                    if is_hit { typo_hits += 1; }
+                    if is_hit {
+                        typo_hits += 1;
+                    }
                 } else {
                     control_total += 1;
-                    if is_hit { control_hits += 1; }
+                    if is_hit {
+                        control_hits += 1;
+                    }
                 }
 
                 let icon = if is_hit { "✅ HIT " } else { "❌ MISS" };
-                println!("    Pass {}/{}: {} -> Output: \"{}\"", pass, num_passes, icon, response_text.trim().replace('\n', " "));
+                println!(
+                    "    Pass {}/{}: {} -> Output: \"{}\"",
+                    pass,
+                    num_passes,
+                    icon,
+                    response_text.trim().replace('\n', " ")
+                );
             }
         }
 
@@ -1060,8 +1325,18 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN EXPERIMENTAL — SAMPLING TOP-K=5, T=0.2");
         println!("========================================================");
-        println!("Casos con Typo recuperados: {} / {} ({:.1}%)", typo_hits, typo_total, (typo_hits as f32 / typo_total as f32) * 100.0);
-        println!("Controles sólidos intactos: {} / {} ({:.1}%)", control_hits, control_total, (control_hits as f32 / control_total as f32) * 100.0);
+        println!(
+            "Casos con Typo recuperados: {} / {} ({:.1}%)",
+            typo_hits,
+            typo_total,
+            (typo_hits as f32 / typo_total as f32) * 100.0
+        );
+        println!(
+            "Controles sólidos intactos: {} / {} ({:.1}%)",
+            control_hits,
+            control_total,
+            (control_hits as f32 / control_total as f32) * 100.0
+        );
         println!("Tiempo Total de Muestreo:   {:.2?}", elapsed);
         println!("========================================================\n");
     }
@@ -1078,7 +1353,10 @@ mod tests {
 
         let all_cases = get_test_cases();
         let target_ids = vec![13, 14, 15, 1, 16, 20];
-        let test_cases: Vec<_> = all_cases.into_iter().filter(|tc| target_ids.contains(&tc.id)).collect();
+        let test_cases: Vec<_> = all_cases
+            .into_iter()
+            .filter(|tc| target_ids.contains(&tc.id))
+            .collect();
 
         let path = "models/production/qwen2_5_0_5b.gaje";
         let reader = GajeFlatFileReader::open(path).expect("Open Qwen 0.5B Q4_0");
@@ -1103,7 +1381,11 @@ mod tests {
 
         for tc in &test_cases {
             let is_typo_case = matches!(tc.id, 13 | 14 | 15);
-            let category_label = if is_typo_case { "TYPO TARGET" } else { "CONTROL    " };
+            let category_label = if is_typo_case {
+                "TYPO TARGET"
+            } else {
+                "CONTROL    "
+            };
 
             let q_vec = embed_text_gtok(tc.question, &model, &tokenizer);
             let matches = memory_index.search_top_k(&q_vec, 1);
@@ -1113,36 +1395,56 @@ mod tests {
                 "<|im_start|>system\nKnowledge: {}<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\nAnswer: ",
                 retrieved_entry.text, tc.question
             );
-            let input_ids: Vec<usize> = tokenizer.encode(&chat_prompt).into_iter().map(|t| t as usize).collect();
+            let input_ids: Vec<usize> = tokenizer
+                .encode(&chat_prompt)
+                .into_iter()
+                .map(|t| t as usize)
+                .collect();
 
-            println!("\n[{}] ID {:02} [{}]: \"{}\"", category_label, tc.id, tc.domain, tc.question);
+            println!(
+                "\n[{}] ID {:02} [{}]: \"{}\"",
+                category_label, tc.id, tc.domain, tc.question
+            );
             println!("  Fact: \"{}\"", retrieved_entry.text);
 
             for pass in 1..=num_passes {
-                let output_ids = model.generate_native_with_sampler(
-                    input_ids.clone(),
-                    25,
-                    0.2, // Temperature
-                    5,   // Top-K
-                    0.9, // Top-P
-                    1.15,// Repetition penalty
-                    stop_tokens.clone(),
-                ).expect("Generation failed");
+                let output_ids = model
+                    .generate_native_with_sampler(
+                        input_ids.clone(),
+                        25,
+                        0.2,  // Temperature
+                        5,    // Top-K
+                        0.9,  // Top-P
+                        1.15, // Repetition penalty
+                        stop_tokens.clone(),
+                    )
+                    .expect("Generation failed");
 
                 let output_u32: Vec<u32> = output_ids.iter().map(|&t| t as u32).collect();
                 let response_text = tokenizer.decode(&output_u32);
-                let is_hit = check_answer(&response_text, tc.correct_pattern, tc.distractor_pattern);
+                let is_hit =
+                    check_answer(&response_text, tc.correct_pattern, tc.distractor_pattern);
 
                 if is_typo_case {
                     typo_total += 1;
-                    if is_hit { typo_hits += 1; }
+                    if is_hit {
+                        typo_hits += 1;
+                    }
                 } else {
                     control_total += 1;
-                    if is_hit { control_hits += 1; }
+                    if is_hit {
+                        control_hits += 1;
+                    }
                 }
 
                 let icon = if is_hit { "✅ HIT " } else { "❌ MISS" };
-                println!("    Pass {}/{}: {} -> Output: \"{}\"", pass, num_passes, icon, response_text.trim().replace('\n', " "));
+                println!(
+                    "    Pass {}/{}: {} -> Output: \"{}\"",
+                    pass,
+                    num_passes,
+                    icon,
+                    response_text.trim().replace('\n', " ")
+                );
             }
         }
 
@@ -1151,14 +1453,19 @@ mod tests {
         println!("\n========================================================");
         println!("📊 RESUMEN EXPERIMENTAL 0.5B — SAMPLING TOP-K=5, T=0.2");
         println!("========================================================");
-        println!("Casos con Typo recuperados: {} / {} ({:.1}%)", typo_hits, typo_total, (typo_hits as f32 / typo_total as f32) * 100.0);
-        println!("Controles sólidos intactos: {} / {} ({:.1}%)", control_hits, control_total, (control_hits as f32 / control_total as f32) * 100.0);
+        println!(
+            "Casos con Typo recuperados: {} / {} ({:.1}%)",
+            typo_hits,
+            typo_total,
+            (typo_hits as f32 / typo_total as f32) * 100.0
+        );
+        println!(
+            "Controles sólidos intactos: {} / {} ({:.1}%)",
+            control_hits,
+            control_total,
+            (control_hits as f32 / control_total as f32) * 100.0
+        );
         println!("Tiempo Total de Muestreo:   {:.2?}", elapsed);
         println!("========================================================\n");
     }
 }
-
-
-
-
-

@@ -23,4 +23,3 @@ pub use crate::compute::sampling::*;
 pub use crate::compute::search::*;
 #[cfg(feature = "experimental")]
 pub use crate::compute::symplectic::*;
-

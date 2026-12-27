@@ -221,7 +221,7 @@ pub unsafe fn genomic_dot_product_q4_0(
 
     #[cfg(target_arch = "aarch64")]
     {
-        return genomic_dot_product_q4_0_neon(blocks, input, n_blocks);
+        genomic_dot_product_q4_0_neon(blocks, input, n_blocks)
     }
 
     #[cfg(not(target_arch = "aarch64"))]
@@ -388,6 +388,10 @@ pub fn quantize_input_q8(input: &[f32]) -> Vec<Q8InputBlock> {
 }
 
 /// Implementación optimizada de producto punto para formato Q8_0.
+///
+/// # Safety
+/// `blocks` debe contener al menos `n_blocks` bloques válidos e `input` debe tener
+/// al menos `n_blocks * 32` elementos `f32` contiguos.
 #[inline(always)]
 pub unsafe fn genomic_dot_product_q8_0(
     blocks: &[crate::io::header::Q8_0Block],
@@ -403,7 +407,7 @@ pub unsafe fn genomic_dot_product_q8_0(
 
     #[cfg(target_arch = "aarch64")]
     {
-        return genomic_dot_product_q8_0_neon(blocks, input, n_blocks);
+        genomic_dot_product_q8_0_neon(blocks, input, n_blocks)
     }
 
     #[cfg(not(target_arch = "aarch64"))]
@@ -813,23 +817,63 @@ pub unsafe fn genomic_dot_4rows_i2_s_lut_dotprod(
         let r3 = vcombine_u8(vld1_u8(b3.qs.as_ptr()), zero8);
 
         let d0 = vdotq_s32(
-            vdotq_s32(zero, vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r0, v_idx_lo), v_shifts), v_mask3)), x_lo),
-            vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r0, v_idx_hi), v_shifts), v_mask3)),
+            vdotq_s32(
+                zero,
+                vqtbl1q_s8(
+                    v_lut,
+                    vandq_u8(vshlq_u8(vqtbl1q_u8(r0, v_idx_lo), v_shifts), v_mask3),
+                ),
+                x_lo,
+            ),
+            vqtbl1q_s8(
+                v_lut,
+                vandq_u8(vshlq_u8(vqtbl1q_u8(r0, v_idx_hi), v_shifts), v_mask3),
+            ),
             x_hi,
         );
         let d1 = vdotq_s32(
-            vdotq_s32(zero, vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r1, v_idx_lo), v_shifts), v_mask3)), x_lo),
-            vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r1, v_idx_hi), v_shifts), v_mask3)),
+            vdotq_s32(
+                zero,
+                vqtbl1q_s8(
+                    v_lut,
+                    vandq_u8(vshlq_u8(vqtbl1q_u8(r1, v_idx_lo), v_shifts), v_mask3),
+                ),
+                x_lo,
+            ),
+            vqtbl1q_s8(
+                v_lut,
+                vandq_u8(vshlq_u8(vqtbl1q_u8(r1, v_idx_hi), v_shifts), v_mask3),
+            ),
             x_hi,
         );
         let d2 = vdotq_s32(
-            vdotq_s32(zero, vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r2, v_idx_lo), v_shifts), v_mask3)), x_lo),
-            vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r2, v_idx_hi), v_shifts), v_mask3)),
+            vdotq_s32(
+                zero,
+                vqtbl1q_s8(
+                    v_lut,
+                    vandq_u8(vshlq_u8(vqtbl1q_u8(r2, v_idx_lo), v_shifts), v_mask3),
+                ),
+                x_lo,
+            ),
+            vqtbl1q_s8(
+                v_lut,
+                vandq_u8(vshlq_u8(vqtbl1q_u8(r2, v_idx_hi), v_shifts), v_mask3),
+            ),
             x_hi,
         );
         let d3 = vdotq_s32(
-            vdotq_s32(zero, vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r3, v_idx_lo), v_shifts), v_mask3)), x_lo),
-            vqtbl1q_s8(v_lut, vandq_u8(vshlq_u8(vqtbl1q_u8(r3, v_idx_hi), v_shifts), v_mask3)),
+            vdotq_s32(
+                zero,
+                vqtbl1q_s8(
+                    v_lut,
+                    vandq_u8(vshlq_u8(vqtbl1q_u8(r3, v_idx_lo), v_shifts), v_mask3),
+                ),
+                x_lo,
+            ),
+            vqtbl1q_s8(
+                v_lut,
+                vandq_u8(vshlq_u8(vqtbl1q_u8(r3, v_idx_hi), v_shifts), v_mask3),
+            ),
             x_hi,
         );
 
@@ -1093,18 +1137,40 @@ pub unsafe fn genomic_dot_product_q4_0_neon(
         let mut acc_q2 = vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_lo_1))), x_2);
         let mut acc_q3 = vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_lo_1))), x_3);
 
-        acc_q0 = vfmaq_f32(acc_q0, vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_hi_0))), x_4);
-        acc_q1 = vfmaq_f32(acc_q1, vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_hi_0))), x_5);
-        acc_q2 = vfmaq_f32(acc_q2, vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_hi_1))), x_6);
-        acc_q3 = vfmaq_f32(acc_q3, vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_hi_1))), x_7);
+        acc_q0 = vfmaq_f32(
+            acc_q0,
+            vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_hi_0))),
+            x_4,
+        );
+        acc_q1 = vfmaq_f32(
+            acc_q1,
+            vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_hi_0))),
+            x_5,
+        );
+        acc_q2 = vfmaq_f32(
+            acc_q2,
+            vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16_hi_1))),
+            x_6,
+        );
+        acc_q3 = vfmaq_f32(
+            acc_q3,
+            vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16_hi_1))),
+            x_7,
+        );
 
         let sum_x0 = vaddq_f32(x_0, x_4);
         let sum_x1 = vaddq_f32(x_1, x_5);
         let sum_x2 = vaddq_f32(x_2, x_6);
         let sum_x3 = vaddq_f32(x_3, x_7);
 
-        let sum_q = vaddvq_f32(vaddq_f32(vaddq_f32(acc_q0, acc_q1), vaddq_f32(acc_q2, acc_q3)));
-        let sum_in = vaddvq_f32(vaddq_f32(vaddq_f32(sum_x0, sum_x1), vaddq_f32(sum_x2, sum_x3)));
+        let sum_q = vaddvq_f32(vaddq_f32(
+            vaddq_f32(acc_q0, acc_q1),
+            vaddq_f32(acc_q2, acc_q3),
+        ));
+        let sum_in = vaddvq_f32(vaddq_f32(
+            vaddq_f32(sum_x0, sum_x1),
+            vaddq_f32(sum_x2, sum_x3),
+        ));
 
         total_sum += sum_q * scale + sum_in * min;
     }
@@ -1186,7 +1252,10 @@ pub unsafe fn gemv_q4_0_block_avx2(
     _mm_cvtss_f32(final_sum)
 }
 
-/// Dequantiza y multiplica un bloque de 32 pesos Q4_0 usando NEON (aarch64)
+/// Dequantiza y multiplica un bloque de 32 pesos Q4_0 usando NEON (aarch64).
+///
+/// # Safety
+/// `weights_ptr` debe apuntar a al menos 16 bytes válidos y `input_ptr` a al menos 32 valores `f32`.
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
 pub unsafe fn gemv_q4_0_block_neon(

@@ -449,7 +449,7 @@ impl GtokNativeTokenizer {
             })
             .map(|s| s.as_str())
             .collect();
-        special_tokens.sort_by(|a, b| b.len().cmp(&a.len()));
+        special_tokens.sort_by_key(|b| std::cmp::Reverse(b.len()));
 
         let mut chunks: Vec<(&str, bool)> = Vec::new();
         let mut remaining = text;
@@ -528,7 +528,7 @@ impl GtokNativeTokenizer {
                         for i in 0..(tokens.len() - 1) {
                             let pair = (tokens[i], tokens[i + 1]);
                             if let Some(&(rank, target)) = rank_map.get(&pair) {
-                                if best.map_or(true, |(best_rank, _, _)| rank < best_rank) {
+                                if best.is_none_or(|(best_rank, _, _)| rank < best_rank) {
                                     best = Some((rank, i, target));
                                 }
                             }
@@ -994,7 +994,8 @@ mod tests {
         assert!(formatted.ends_with("<|im_start|>assistant\n"));
 
         // Prueba de no duplicación / no doble envoltura
-        let double_formatted = t_chatml.format_chat_prompt(&formatted, "Eres un asistente.", "", None);
+        let double_formatted =
+            t_chatml.format_chat_prompt(&formatted, "Eres un asistente.", "", None);
         assert_eq!(double_formatted, formatted);
 
         // Tokenizador simulado con tokens Llama3
@@ -1068,6 +1069,9 @@ mod tests {
         assert_eq!(tok.encode("abc"), vec![6]);
 
         let pieces = GtokNativeTokenizer::pretokenize_bpe("What is 100°C?\nNext");
-        assert_eq!(pieces, vec!["What", " is", " 100", "°", "C", "?", "\n", "Next"]);
+        assert_eq!(
+            pieces,
+            vec!["What", " is", " 100", "°", "C", "?", "\n", "Next"]
+        );
     }
 }

@@ -16,8 +16,12 @@ mod tests {
         let token_ids = vec![1912, 15128, 288, 2172, 3193, 81, 2804, 95459, 1187, 15122];
 
         // Metodo 1: extract_sequence_activations (usado en extract_activations.py)
-        let acts4 = m4_seq.extract_sequence_activations(&token_ids, true).unwrap();
-        let acts2 = m2_seq.extract_sequence_activations(&token_ids, true).unwrap();
+        let acts4 = m4_seq
+            .extract_sequence_activations(&token_ids, true)
+            .unwrap();
+        let acts2 = m2_seq
+            .extract_sequence_activations(&token_ids, true)
+            .unwrap();
 
         let n = |v: &[f32]| -> f32 { v.iter().map(|x| x * x).sum::<f32>().sqrt() };
         let dot = |a: &[f32], b: &[f32]| -> f32 { a.iter().zip(b).map(|(x, y)| x * y).sum() };

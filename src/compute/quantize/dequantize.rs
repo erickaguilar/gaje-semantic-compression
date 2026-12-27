@@ -126,12 +126,12 @@ pub fn dequantize_q6_k_core(data_u8: &[u8], out_features: usize, in_features: us
                     let sc_h = &scales[half * 8..(half + 1) * 8];
                     for l in 0..32 {
                         let is_ = l / 16;
-                        let sc0 = (sc_h[is_ + 0] as i8) as f32;
+                        let sc0 = (sc_h[is_] as i8) as f32;
                         let sc2 = (sc_h[is_ + 2] as i8) as f32;
                         let sc4 = (sc_h[is_ + 4] as i8) as f32;
                         let sc6 = (sc_h[is_ + 6] as i8) as f32;
 
-                        let q1 = ((ql_h[l] & 0x0F) | (((qh_h[l] >> 0) & 0x03) << 4)) as i8 - 32;
+                        let q1 = ((ql_h[l] & 0x0F) | ((qh_h[l] & 0x03) << 4)) as i8 - 32;
                         let q2 =
                             ((ql_h[l + 32] & 0x0F) | (((qh_h[l] >> 2) & 0x03) << 4)) as i8 - 32;
                         let q3 =
@@ -141,7 +141,7 @@ pub fn dequantize_q6_k_core(data_u8: &[u8], out_features: usize, in_features: us
                             - 32;
 
                         let base_idx = b * 256 + half * 128 + l;
-                        row[base_idx + 0] = d * sc0 * (q1 as f32);
+                        row[base_idx] = d * sc0 * (q1 as f32);
                         row[base_idx + 32] = d * sc2 * (q2 as f32);
                         row[base_idx + 64] = d * sc4 * (q3 as f32);
                         row[base_idx + 96] = d * sc6 * (q4 as f32);

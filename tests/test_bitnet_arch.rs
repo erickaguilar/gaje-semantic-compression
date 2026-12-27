@@ -112,7 +112,9 @@ fn test_bitnet_subln_relu2_block_forward_and_gaje_roundtrip() {
         use_gpu: false,
     };
 
-    let logits_before = llm.forward_core(5, true).expect("forward BitNet SubLN+ReLU2");
+    let logits_before = llm
+        .forward_core(5, true)
+        .expect("forward BitNet SubLN+ReLU2");
     assert_eq!(logits_before.len(), vocab);
     assert!(logits_before.iter().all(|v| v.is_finite()));
 
@@ -153,7 +155,9 @@ fn test_bitnet_subln_relu2_block_forward_and_gaje_roundtrip() {
     assert!(loaded.blocks[0].ffn_sub_norm.is_some());
     assert_eq!(loaded.blocks[0].act_fn, "relu2");
 
-    let logits_after = loaded.forward_core(5, true).expect("forward post-roundtrip");
+    let logits_after = loaded
+        .forward_core(5, true)
+        .expect("forward post-roundtrip");
     let max_diff = logits_before
         .iter()
         .zip(logits_after.iter())

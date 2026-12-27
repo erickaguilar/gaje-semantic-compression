@@ -98,12 +98,11 @@ pub fn mutate_model_centroids(
 
     let mut old_sample = Vec::new();
     let mut new_sample = Vec::new();
-    let num_mutated_params: usize;
 
     use rand::Rng;
     let mut rng = rand::thread_rng();
 
-    if chosen_entry.c_len > 0 {
+    let num_mutated_params: usize = if chosen_entry.c_len > 0 {
         // Caso A: Matriz con tabla explícita de centroides
         let c_absolute_offset = header.weights_offset + chosen_entry.c_off as u64;
         file.seek(SeekFrom::Start(c_absolute_offset))?;
@@ -130,7 +129,7 @@ pub fn mutate_model_centroids(
         }
         file.seek(SeekFrom::Start(c_absolute_offset))?;
         file.write_all(&new_c_bytes)?;
-        num_mutated_params = num_centroids;
+        num_centroids
     } else if chosen_entry.bit_depth == 4 && chosen_entry.dna_len >= 20 {
         // Caso B: Bloques Q4_0 estándar (mutación de escalas y offset de cuantización scale/min)
         let dna_absolute_offset = header.weights_offset + chosen_entry.dna_off as u64;
@@ -168,7 +167,7 @@ pub fn mutate_model_centroids(
 
         file.seek(SeekFrom::Start(dna_absolute_offset))?;
         file.write_all(&dna_bytes)?;
-        num_mutated_params = n_blocks * 2;
+        n_blocks * 2
     } else if chosen_entry.dna_len >= 4 {
         // Caso C: Pesos FP32 directos
         let dna_absolute_offset = header.weights_offset + chosen_entry.dna_off as u64;
@@ -195,14 +194,14 @@ pub fn mutate_model_centroids(
         }
         file.seek(SeekFrom::Start(dna_absolute_offset))?;
         file.write_all(&new_bytes)?;
-        num_mutated_params = count;
+        count
     } else {
         return Err(format!(
             "El tensor '{}' no tiene datos de pesos mutables.",
             chosen_entry.name
         )
         .into());
-    }
+    };
 
     // 7. Actualizar cabecera con el nuevo linaje y mutación
     let parent_hash = if header.lineage_current_hash == 0 {

@@ -24,7 +24,10 @@ fn test_t1_remember_and_immediate_query() {
     orch.add_memory(IslandNiche::Documental, id, vec.clone(), text.clone());
 
     let results = orch.retrieve_context(&vec, 5);
-    assert!(!results.is_empty(), "La consulta inmediata debió recuperar el recuerdo ingresado");
+    assert!(
+        !results.is_empty(),
+        "La consulta inmediata debió recuperar el recuerdo ingresado"
+    );
     assert_eq!(results[0].text, text);
     assert_eq!(results[0].id, 1);
 }
@@ -51,20 +54,27 @@ fn test_t2_atomic_persistence_and_restart_consistency() {
         orch.add_memory(IslandNiche::Episodic, id2, v2, "Hecho 2: Luna".to_string());
 
         // Guardado por operación atómica (3 tmp en el mismo dir -> rename)
-        orch.save_all(&temp_dir_str).expect("save_all debe completarse exitosamente");
+        orch.save_all(&temp_dir_str)
+            .expect("save_all debe completarse exitosamente");
 
         // Ningún archivo temporal residual debe quedar en el directorio
         for entry in std::fs::read_dir(&temp_dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy();
-            assert!(!name.contains(".tmp."), "No deben quedar archivos temporales residuales: {}", name);
+            assert!(
+                !name.contains(".tmp."),
+                "No deben quedar archivos temporales residuales: {}",
+                name
+            );
         }
     }
 
     // Reinicio simulado: carga desde disco
     {
         let mut loaded_orch = IslandOrchestrator::new(dim);
-        loaded_orch.load_all(&temp_dir_str).expect("load_all debe cargar la memoria persistida");
+        loaded_orch
+            .load_all(&temp_dir_str)
+            .expect("load_all debe cargar la memoria persistida");
 
         assert_eq!(loaded_orch.documental.entries.len(), 1);
         assert_eq!(loaded_orch.episodic.entries.len(), 1);
@@ -72,7 +82,11 @@ fn test_t2_atomic_persistence_and_restart_consistency() {
 
         // El contador persistido next_seq debe ser >= 3 para evitar colisiones
         let next_id = loaded_orch.generate_next_id();
-        assert!(next_id >= 3, "El nuevo ID ({}) debe ser mayor que los previos (1, 2)", next_id);
+        assert!(
+            next_id >= 3,
+            "El nuevo ID ({}) debe ser mayor que los previos (1, 2)",
+            next_id
+        );
     }
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -90,20 +104,42 @@ fn test_t3_delete_semantics_and_persistence() {
     let id3 = orch.generate_next_id();
 
     let dummy_v = vec![0.1f32; dim as usize];
-    orch.add_memory(IslandNiche::Documental, id1, dummy_v.clone(), "Dato 1".to_string());
-    orch.add_memory(IslandNiche::Documental, id2, dummy_v.clone(), "Dato 2".to_string());
-    orch.add_memory(IslandNiche::Documental, id3, dummy_v.clone(), "Dato 3".to_string());
+    orch.add_memory(
+        IslandNiche::Documental,
+        id1,
+        dummy_v.clone(),
+        "Dato 1".to_string(),
+    );
+    orch.add_memory(
+        IslandNiche::Documental,
+        id2,
+        dummy_v.clone(),
+        "Dato 2".to_string(),
+    );
+    orch.add_memory(
+        IslandNiche::Documental,
+        id3,
+        dummy_v.clone(),
+        "Dato 3".to_string(),
+    );
 
     assert_eq!(orch.documental.entries.len(), 3);
 
     // Borrado de ID existente
     let removed = orch.remove_memory(Some(IslandNiche::Documental), id2);
     assert!(removed, "El recuerdo id2 debió ser eliminado exitosamente");
-    assert_eq!(orch.documental.entries.len(), 2, "Deben quedar exactamente 2 recuerdos");
+    assert_eq!(
+        orch.documental.entries.len(),
+        2,
+        "Deben quedar exactamente 2 recuerdos"
+    );
 
     // Borrado de ID inexistente debe retornar false (404 semántico)
     let removed_nonexistent = orch.remove_memory(Some(IslandNiche::Documental), 9999);
-    assert!(!removed_nonexistent, "Un ID inexistente debe retornar false");
+    assert!(
+        !removed_nonexistent,
+        "Un ID inexistente debe retornar false"
+    );
 
     // Persistir y verificar tras recarga
     orch.save_all(&temp_dir_str).unwrap();
@@ -144,7 +180,11 @@ fn test_t4_consolidate_deduplication() {
         "Consolidation debió podar al menos 4 duplicados, podó: {}",
         stats.duplicates_pruned
     );
-    assert_eq!(orch.documental.entries.len(), 1, "Debe quedar únicamente 1 ejemplar canónico");
+    assert_eq!(
+        orch.documental.entries.len(),
+        1,
+        "Debe quedar únicamente 1 ejemplar canónico"
+    );
 }
 
 #[test]

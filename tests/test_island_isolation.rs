@@ -159,9 +159,16 @@ fn test_niche_decoupling_with_orthogonal_projection() {
     let res = orch.retrieve_context_orthogonal(&raw_v, 2);
 
     // Ambas islas deben recuperar sus respectivos recuerdos desacoplados
-    let has_doc = res.iter().any(|r| r.niche == IslandNiche::Documental && r.id == 1);
-    let has_conv = res.iter().any(|r| r.niche == IslandNiche::Conversational && r.id == 2);
+    let has_doc = res
+        .iter()
+        .any(|r| r.niche == IslandNiche::Documental && r.id == 1);
+    let has_conv = res
+        .iter()
+        .any(|r| r.niche == IslandNiche::Conversational && r.id == 2);
 
     assert!(has_doc, "Debe recuperar el recuerdo documental proyectado");
-    assert!(has_conv, "Debe recuperar el recuerdo conversacional proyectado");
+    assert!(
+        has_conv,
+        "Debe recuperar el recuerdo conversacional proyectado"
+    );
 }

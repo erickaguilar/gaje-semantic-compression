@@ -27,6 +27,7 @@ La documentación se organiza por función. La **investigación exploratoria** y
 * **[VALIDATION_PROTOCOLS.md](meta/VALIDATION_PROTOCOLS.md)**: Protocolos de validación y gates de certificación.
 * **[CONSTITUTION_OF_BIRTH.md](meta/vision/CONSTITUTION_OF_BIRTH.md)**: Principios éticos y técnicos del protocolo.
 * **[RESPONSIBLE_POLICY_AND_GOVERNANCE.md](meta/RESPONSIBLE_POLICY_AND_GOVERNANCE.md)**: Posicionamiento de IA Constitucional Local.
+* **[LICENSING_STRATEGY.md](meta/LICENSING_STRATEGY.md)**: Decisión oficial de licenciamiento **Apache-2.0** y hoja de ruta hacia **Linux Foundation / LF AI & Data**.
 * **[FINDINGS_AND_DIAGNOSTICS_2026.md](meta/FINDINGS_AND_DIAGNOSTICS_2026.md)**: Registro de éxitos y fracasos del motor.
 * **[LIFECYCLE_FLOW.md](meta/LIFECYCLE_FLOW.md)**: Ciclo de vida del organismo y gates de certificación.
 * **[EMBRYO_10MB_DISTILLATION_STRATEGY.md](meta/EMBRYO_10MB_DISTILLATION_STRATEGY.md)**: Hallazgo empírico (preservación de ranking) y propuesta de destilación para un embrión de ~10 MB.

@@ -235,7 +235,11 @@ impl RustGenomicBlock {
     }
 
     /// Prefill por lotes (*Batched GEMM*) de `B` tokens simultáneos reutilizando cada fila de pesos `B` veces.
-    pub fn forward_batch(&mut self, xs: Vec<Vec<f32>>, start_pos: usize) -> Result<Vec<Vec<f32>>, String> {
+    pub fn forward_batch(
+        &mut self,
+        xs: Vec<Vec<f32>>,
+        start_pos: usize,
+    ) -> Result<Vec<Vec<f32>>, String> {
         let batch = xs.len();
         if batch == 0 {
             return Ok(Vec::new());
@@ -290,7 +294,7 @@ impl RustGenomicBlock {
 
         // 3. Causal RoPE + Attention step-by-step appending to KV cache
         let mut attn_outs = Vec::with_capacity(batch);
-        for (t, ((q, k), v)) in qs.into_iter().zip(ks.into_iter()).zip(vs.into_iter()).enumerate() {
+        for (t, ((q, k), v)) in qs.into_iter().zip(ks).zip(vs).enumerate() {
             let a = self.attn.forward_attention_core(q, k, v, start_pos + t)?;
             let a_in = if let Some(ref sub_norm) = self.attn_sub_norm {
                 if sub_norm.len() == a.len() {

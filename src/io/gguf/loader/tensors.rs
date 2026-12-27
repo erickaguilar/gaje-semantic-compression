@@ -367,7 +367,12 @@ impl GGUFLoader {
                     )
                 }
             }
-            2 => crate::compute::math::genomize_f32_core(&f32_data, block_size, anchor_threshold, None),
+            2 => crate::compute::math::genomize_f32_core(
+                &f32_data,
+                block_size,
+                anchor_threshold,
+                None,
+            ),
             1 => {
                 let blocks = if matches!(info.tensor_type, GGMLType::I2_S | GGMLType::TQ2_0) {
                     crate::compute::quantize::transcode_ternary_f32_to_i2_s(&f32_data)
@@ -382,7 +387,10 @@ impl GGUFLoader {
             unsupported => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("bit_depth {} no soportado para tensor '{}'", unsupported, name),
+                    format!(
+                        "bit_depth {} no soportado para tensor '{}'",
+                        unsupported, name
+                    ),
                 ));
             }
         };

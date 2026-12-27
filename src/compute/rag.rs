@@ -240,7 +240,10 @@ impl<'a> TextEmbedder for InputEmbeddingMeanPool<'a> {
 
     fn embed(&self, text: &str) -> Result<Vec<f32>, String> {
         let mut vec = if let Some(idf) = self.idf {
-            let tokens = self.tokenizer.encode(text, false).map_err(|e| e.to_string())?;
+            let tokens = self
+                .tokenizer
+                .encode(text, false)
+                .map_err(|e| e.to_string())?;
             let stop_tokens = self.tokenizer.get_stop_tokens();
             let dim = self.llm.dim();
             let mut sum = vec![0.0f32; dim];
@@ -434,10 +437,16 @@ mod tests {
     fn test_bm25_and_rrf_multilingual_technical_entities() {
         let docs = vec![
             (1u64, "El motor GAJE usa AVX2 y NEON dotprod en CPU móvil."),
-            (2u64, "At sea level, water boils at 100°C in standard pressure."),
+            (
+                2u64,
+                "At sea level, water boils at 100°C in standard pressure.",
+            ),
             (3u64, "La rotación RoPE en Qwen2.5 usa rope_base 1000000."),
             (4u64, "Das System verwendet Q4_0 Quantisierung mit mmap."),
-            (5u64, "Le système utilise la compression sémantique génomique."),
+            (
+                5u64,
+                "Le système utilise la compression sémantique génomique.",
+            ),
         ];
         let idx = Bm25Index::build(docs.iter().map(|&(id, t)| (id, t)));
 

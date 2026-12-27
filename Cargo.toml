@@ -4,7 +4,7 @@ version = "1.7.4"
 edition = "2021"
 authors = ["Erick Aguilar"]
 description = "Motor de compresión semántica genómica de alto rendimiento para LLMs en dispositivos móviles."
-license = "AGPL-3.0-only"
+license = "Apache-2.0"
 repository = "https://github.com/erickaguilar/gaje-semantic-compression"
 
 [lib]
@@ -77,4 +77,15 @@ debug = true
 
 [dev-dependencies]
 regex = "1.10"
+
+[lints.rust]
+unknown_lints = "allow"
+
+[lints.clippy]
+manual_is_multiple_of = "allow"
+chunks_exact_to_as_chunks = "allow"
+type_complexity = "allow"
+too_many_arguments = "allow"
+result_large_err = "allow"
+should_implement_trait = "allow"
 

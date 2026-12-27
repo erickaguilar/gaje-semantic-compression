@@ -125,8 +125,10 @@ impl PowerManager {
                 let mut cpuset: libc::cpu_set_t = std::mem::zeroed();
                 libc::CPU_ZERO(&mut cpuset);
                 let mut added = 0usize;
+                #[allow(clippy::unnecessary_cast)]
+                let cpu_set_size = libc::CPU_SETSIZE as usize;
                 for &core in cores {
-                    if core < libc::CPU_SETSIZE as usize {
+                    if core < cpu_set_size {
                         libc::CPU_SET(core, &mut cpuset);
                         added += 1;
                     }

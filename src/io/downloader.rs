@@ -78,8 +78,8 @@ impl Sha256Hasher {
     fn new() -> Self {
         Self {
             state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
-                0x1f83d9ab, 0x5be0cd19,
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
             ],
             buf: [0u8; 64],
             buf_len: 0,
@@ -288,7 +288,7 @@ pub fn resolve_model_url(model_identifier: &str) -> (String, String) {
             .next()
             .unwrap_or(model_identifier)
             .split('/')
-            .last()
+            .next_back()
             .filter(|s| !s.is_empty())
             .unwrap_or("model.gaje")
             .to_string();
@@ -297,10 +297,15 @@ pub fn resolve_model_url(model_identifier: &str) -> (String, String) {
 
     let (repo_id, filename) = match model_identifier {
         "max.gaje" | "max" => ("eaguilar/gaje-models", "max.gaje"),
-        "max_512_pro.gaje" | "max_512_pro" | "max-pro" => ("eaguilar/gaje-models", "max_512_pro.gaje"),
-        "smollm2_135m.gaje" | "smollm2_135m" | "gaje_pico_135m.gaje" | "gaje_pico_135m" | "pico" | "135m" => {
-            ("eaguilar/gaje-models", "smollm2_135m.gaje")
+        "max_512_pro.gaje" | "max_512_pro" | "max-pro" => {
+            ("eaguilar/gaje-models", "max_512_pro.gaje")
         }
+        "smollm2_135m.gaje"
+        | "smollm2_135m"
+        | "gaje_pico_135m.gaje"
+        | "gaje_pico_135m"
+        | "pico"
+        | "135m" => ("eaguilar/gaje-models", "smollm2_135m.gaje"),
         "gaje_pico_135m.flat" => ("eaguilar/gaje-models", "gaje_pico_135m.flat"),
         "qwen2_5_0_5b.gaje"
         | "qwen2_5_0_5b"
@@ -428,7 +433,7 @@ pub fn download_file_direct(
                 Ok(resp) => {
                     let len = resp
                         .header("content-range")
-                        .and_then(|cr| cr.split('/').last())
+                        .and_then(|cr| cr.split('/').next_back())
                         .and_then(|v| v.parse::<u64>().ok())
                         .unwrap_or(0);
                     let is_partial = resp.status() == 206;
@@ -461,8 +466,11 @@ pub fn download_file_direct(
     } else {
         0
     };
-    let can_resume_linear =
-        opts.resume && supports_range && content_length > 0 && existing_part_len > 0 && existing_part_len < content_length;
+    let can_resume_linear = opts.resume
+        && supports_range
+        && content_length > 0
+        && existing_part_len > 0
+        && existing_part_len < content_length;
     let start_time = Instant::now();
 
     println!(
@@ -478,12 +486,23 @@ pub fn download_file_direct(
     );
 
     // 2. Si reanuda descarga parcial, no soporta Range, el archivo es < 4 MB o concurrency es 1 -> Descarga lineal
-    if can_resume_linear || !supports_range || content_length < 4 * 1024 * 1024 || opts.concurrency <= 1 {
+    if can_resume_linear
+        || !supports_range
+        || content_length < 4 * 1024 * 1024
+        || opts.concurrency <= 1
+    {
         let (mut file, resp, mut downloaded) = if can_resume_linear {
             let range_hdr = format!("bytes={}-", existing_part_len);
-            let resp = agent.get(url).set("Range", &range_hdr).call().map_err(|e| {
-                format!("Error reanudando descarga ({}) en {}: {}", range_hdr, url, e)
-            })?;
+            let resp = agent
+                .get(url)
+                .set("Range", &range_hdr)
+                .call()
+                .map_err(|e| {
+                    format!(
+                        "Error reanudando descarga ({}) en {}: {}",
+                        range_hdr, url, e
+                    )
+                })?;
             if resp.status() == 206 {
                 let f = OpenOptions::new().append(true).open(&part_file_path)?;
                 (f, resp, existing_part_len)
@@ -719,7 +738,7 @@ pub fn verify_catalog(include_experimental: bool, timeout_secs: u64) -> Vec<Cata
                             let status = resp.status();
                             let size = resp
                                 .header("content-range")
-                                .and_then(|cr| cr.split('/').last())
+                                .and_then(|cr| cr.split('/').next_back())
                                 .and_then(|v| v.parse::<u64>().ok())
                                 .or_else(|| {
                                     resp.header("content-length")

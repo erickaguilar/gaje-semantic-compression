@@ -90,9 +90,9 @@ impl GenomicDistiller {
             1.0
         };
         let student_vocab_size = student.lm_head.out_features;
-        let consensus_seq = self
-            .council
-            .get_consensus_probs_with_temp(text, student_vocab_size, temp);
+        let consensus_seq =
+            self.council
+                .get_consensus_probs_with_temp(text, student_vocab_size, temp);
 
         if consensus_seq.is_empty() {
             return Ok(0.0);
@@ -148,8 +148,7 @@ impl GenomicDistiller {
             for j in 0..logits.len() {
                 let grad_ce = student_probs[j] - (if j == target_id { 1.0 } else { 0.0 });
                 let grad_kl = student_probs[j] - teacher_probs[j];
-                d_logits[j] = (1.0 - self.distill_weight) * grad_ce
-                    + self.distill_weight * grad_kl;
+                d_logits[j] = (1.0 - self.distill_weight) * grad_ce + self.distill_weight * grad_kl;
             }
 
             student
@@ -305,4 +304,3 @@ mod tests {
         assert_eq!(distiller.distill_weight, 0.3);
     }
 }
-

@@ -85,6 +85,12 @@ pub struct StateGraph {
     max_steps: u64,
 }
 
+impl Default for StateGraph {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl StateGraph {
     pub fn new() -> Self {
         Self {
@@ -603,6 +609,12 @@ pub struct ToolRegistry {
     >,
 }
 
+impl Default for ToolRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ToolRegistry {
     pub fn new() -> Self {
         Self {
@@ -896,7 +908,7 @@ pub struct ChainNode {
 
 impl AgentNode for ChainNode {
     fn name(&self) -> &str {
-        &self.name_str()
+        self.name_str()
     }
     fn process(&self, mut state: AgentState) -> Result<StepResult, String> {
         state.touch();

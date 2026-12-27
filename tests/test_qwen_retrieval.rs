@@ -35,7 +35,8 @@ fn test_qwen_retrieval_discrimination() {
         return;
     }
 
-    let (llm, tokenizer) = load_model_and_tokenizer(model_path.to_str().unwrap()).expect("cargar Qwen 1.5B");
+    let (llm, tokenizer) =
+        load_model_and_tokenizer(model_path.to_str().unwrap()).expect("cargar Qwen 1.5B");
     let dim = llm.dim();
     assert_eq!(dim, 1536, "Dimensión esperada 1536");
 
@@ -72,17 +73,44 @@ fn test_qwen_retrieval_discrimination() {
     println!("===============================================================================");
     println!("Query: \"{}\"\n", query);
     println!("  [RAW / Sin Centrado]:");
-    println!("    • Buenos Aires (Match correcto):    cos = {:.4}", sim_ba_raw);
-    println!("    • Canberra (Trampa estructural):    cos = {:.4}", sim_can_raw);
-    println!("    • Río Sena (Distractor léxico):     cos = {:.4}", sim_sena_raw);
-    println!("    • Margen Buenos Aires vs Canberra: {:+.4}", sim_ba_raw - sim_can_raw);
+    println!(
+        "    • Buenos Aires (Match correcto):    cos = {:.4}",
+        sim_ba_raw
+    );
+    println!(
+        "    • Canberra (Trampa estructural):    cos = {:.4}",
+        sim_can_raw
+    );
+    println!(
+        "    • Río Sena (Distractor léxico):     cos = {:.4}",
+        sim_sena_raw
+    );
+    println!(
+        "    • Margen Buenos Aires vs Canberra: {:+.4}",
+        sim_ba_raw - sim_can_raw
+    );
     println!();
     println!("  [WHITENED / Centrado μ + L2]:");
-    println!("    • Buenos Aires (Match correcto):    cos = {:.4}", sim_ba_white);
-    println!("    • Canberra (Trampa estructural):    cos = {:.4}", sim_can_white);
-    println!("    • Río Sena (Distractor léxico):     cos = {:.4}", sim_sena_white);
-    println!("    • Margen Buenos Aires vs Canberra: {:+.4}", sim_ba_white - sim_can_white);
-    println!("    • Margen Buenos Aires vs Sena:     {:+.4}", sim_ba_white - sim_sena_white);
+    println!(
+        "    • Buenos Aires (Match correcto):    cos = {:.4}",
+        sim_ba_white
+    );
+    println!(
+        "    • Canberra (Trampa estructural):    cos = {:.4}",
+        sim_can_white
+    );
+    println!(
+        "    • Río Sena (Distractor léxico):     cos = {:.4}",
+        sim_sena_white
+    );
+    println!(
+        "    • Margen Buenos Aires vs Canberra: {:+.4}",
+        sim_ba_white - sim_can_white
+    );
+    println!(
+        "    • Margen Buenos Aires vs Sena:     {:+.4}",
+        sim_ba_white - sim_sena_white
+    );
     println!("===============================================================================\n");
 
     // Aseveraciones de discriminación factual

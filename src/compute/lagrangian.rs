@@ -1,27 +1,27 @@
-//! # 🪐 Motor Lagrangiano: Optimización por Mínima Acción
+//! # Scalar Diagonal Preconditioner & Penalty Helpers (`experimental`)
 //!
-//! Este módulo implementa la física del Protocolo GAJE basada en las ecuaciones
-//! de Euler-Lagrange y el Gradiente Natural Proximal.
+//! Provides lightweight scalar helper functions used by experimental training and sampling
+//! prototypes (`--features experimental`):
+//! * Diagonal preconditioned gradient scaling (`lr / ((fisher + 1e-6) * scale) * grad`).
+//! * Quadratic-minus-linear scalar objective (`0.5 * m * v^2 - r`).
+//! * Monotonic logarithmic score shaping (`1.5 * ln(1 + x)`).
 //!
-//! ## Principios:
-//! * **L = T - V**: El Lagrangiano es la diferencia entre la energía cinética
-//!   (precondicionada por la métrica de Fisher) y la energía potencial (Loss).
-//! * **Métrica Heterogénea**: El espacio no es euclideo; la "masa" (inercia)
-//!   varía según la importancia semántica de cada peso (anclas vs genoma).
-//! * **Proximal Path**: La trayectoria minimiza la acción bajo restricciones
-//!   de cuantización (ε-nets) y escasez (K-WTA).
+//! Note: Struct and function names (`LagrangianEngine`, `geodesic_acceleration`,
+//! `christoffel_connection`) are preserved for API compatibility with existing experimental tests.
 
 #[derive(Clone, Debug)]
 pub struct LagrangianEngine {
-    pub mass_base: f32, // Inercia base para el genoma de 2 bits
-    pub gamma: f32,     // Factor de conformalidad (stiffening) para las anclas
+    /// Base scaling denominator for standard quantized parameters.
+    pub mass_base: f32,
+    /// Additional damping multiplier applied when `is_anchor == true` (default `8.0`).
+    pub gamma: f32,
 }
 
 impl LagrangianEngine {
     pub fn new(mass_base: f32) -> Self {
         Self {
             mass_base,
-            gamma: 8.0, // Default stiffening: factor 8x (proporcional a 16bit/2bit)
+            gamma: 8.0,
         }
     }
 
@@ -30,10 +30,8 @@ impl LagrangianEngine {
         self
     }
 
-    /// Calcula el Lagrangiano para un estado neuronal dado.
-    /// * `velocity`: Velocidad de disparo (gradiente natural).
-    /// * `resistance`: Potencial semántico (Loss).
-    /// * `is_anchor`: Si el parámetro es una ancla de alta precisión.
+    /// Evaluates the scalar quadratic-minus-linear score `0.5 * m * velocity^2 - resistance`,
+    /// where `m = mass_base * gamma` if `is_anchor` else `mass_base`.
     pub fn calculate_lagrangian(&self, velocity: f32, resistance: f32, is_anchor: bool) -> f32 {
         let m = if is_anchor {
             self.mass_base * self.gamma
@@ -45,15 +43,17 @@ impl LagrangianEngine {
         kinetic - potential
     }
 
-    /// Calcula el paso de actualización (delta) basado en el precondicionador de Fisher.
-    /// Actualización PNG: delta = -eta * M^-1 * grad
+    /// Computes a diagonally preconditioned scalar update step:
+    /// `step = (lr / ((fisher_val + 1e-6) * scale)) * grad`, where `scale = gamma` for anchor
+    /// parameters and `1.0` otherwise.
     pub fn calculate_step(&self, grad: f32, fisher_val: f32, is_anchor: bool, lr: f32) -> f32 {
         let m_conformal = if is_anchor { self.gamma } else { 1.0 };
         let metric = (fisher_val + 1e-6) * m_conformal;
         (lr / metric) * grad
     }
 
-    /// Calcula la aceleración geodésica (fuerza/masa) respetando la métrica heterogénea.
+    /// Scales a scalar update/force by `1 / m`, where `m = mass_base * gamma` for anchors
+    /// and `mass_base` otherwise.
     pub fn geodesic_acceleration(&self, force: f32, is_anchor: bool) -> f32 {
         let m = if is_anchor {
             self.mass_base * self.gamma
@@ -63,20 +63,19 @@ impl LagrangianEngine {
         force / m
     }
 
-    /// Calcula el retraso temporal en la Rueda de Tiempo basado en la Acción.
+    /// Monotonic logarithmic penalty transform: returns `0.0` for `x <= 1e-6`, otherwise
+    /// `1.5 * ln(1 + x)`. Used by [`crate::compute::sintergic::SintergicSampler`] to shape
+    /// temperature-scaled logit gaps.
     pub fn calculate_timing_delay(&self, potential_energy: f32) -> f32 {
         if potential_energy <= 1e-6 {
             0.0
         } else {
-            // Retraso no lineal: los estados de alta energía (ruido) se hunden en el tiempo
             potential_energy.ln_1p() * 1.5
         }
     }
 }
 
-/// # Símbolos de Christoffel (Geometría del Toroide)
-///
-/// Define la conexión en la variedad semántica.
+/// Evaluates the scalar sinusoidal modulation `phase.sin() * curvature`.
 pub fn christoffel_connection(phase: f32, curvature: f32) -> f32 {
     phase.sin() * curvature
 }
