@@ -15,7 +15,8 @@ use std::fs::{File, OpenOptions};
 #[cfg(feature = "native")]
 use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(feature = "native")]
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 #[cfg(feature = "native")]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(feature = "native")]

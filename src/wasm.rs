@@ -61,6 +61,7 @@ impl GajeWasmEngine {
     /// Inicializa las tablas de cómputo matemático globales para WASM.
     #[wasm_bindgen]
     pub fn init_engine() {
+        #[cfg(target_arch = "wasm32")]
         console_error_panic_hook::set_once();
         unsafe {
             crate::compute::kernels::init_shuffle_table();

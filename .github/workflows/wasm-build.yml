@@ -54,7 +54,7 @@ jobs:
 
       - name: Build WebAssembly bundle with SIMD128
         env:
-          RUSTFLAGS: "-C target-feature=+simd128"
+          RUSTFLAGS: '--cfg getrandom_backend="wasm_js" -C target-feature=+simd128'
         run: |
           wasm-pack build --target web --release --out-dir pkg/wasm -- --no-default-features --features wasm
 

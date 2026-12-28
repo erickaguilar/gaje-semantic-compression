@@ -134,5 +134,8 @@ jobs:
         with:
           key: web-ui-e2e
 
+      - name: Pre-build gaje-cli binary (CPU-only native)
+        run: cargo build --bin gaje-cli --no-default-features --features native
+
       - name: Run Playwright Web UI E2E (Desktop + Mobile 360x800, Tri-Theme)
         run: npm run test:ui

@@ -1,4 +1,5 @@
 use std::error::Error;
+#[cfg(feature = "native")]
 use std::path::Path;
 #[cfg(feature = "native")]
 use tokenizers::Tokenizer;
