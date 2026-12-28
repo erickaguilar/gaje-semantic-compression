@@ -89,3 +89,6 @@ too_many_arguments = "allow"
 result_large_err = "allow"
 should_implement_trait = "allow"
 
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+

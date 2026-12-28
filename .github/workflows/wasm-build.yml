@@ -60,7 +60,7 @@ jobs:
 
       - name: Optimize _impl_bg.wasm with wasm-opt -O3 --enable-simd
         run: |
-          wasm-opt -O3 --enable-simd pkg/wasm/_impl_bg.wasm -o pkg/wasm/_impl_bg.wasm
+          wasm-opt -O3 --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext pkg/wasm/_impl_bg.wasm -o pkg/wasm/_impl_bg.wasm
 
       - name: Verify WASM binary size budget (< 750 KB)
         run: |
