@@ -169,8 +169,7 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
 
       // In y2k-light (Scandinavian Design), buttons/panels must maintain 0px border-radius
       if (theme === 'light') {
-        const radius = await page.locator('#send-btn').evaluate((el) => window.getComputedStyle(el).borderRadius);
-        expect(radius).toBe('0px');
+        await expect(page.locator('#send-btn')).toHaveCSS('border-radius', '0px');
       }
     }
   });
