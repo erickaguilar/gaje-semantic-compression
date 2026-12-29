@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Optional release tag label for dry-run'
         required: false
-        default: 'v1.7.4-alpha'
+        default: 'v1.7.4'
 
 permissions:
   contents: write
@@ -44,11 +44,6 @@ jobs:
             artifact: gaje-cli-android-aarch64
             bin_name: gaje-cli
             android_ndk: true
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            features: native,gpu
-            artifact: gaje-cli-macos-aarch64
-            bin_name: gaje-cli
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             features: native,gpu
@@ -142,3 +137,39 @@ jobs:
             release-assets/LICENSE
             release-assets/NOTICE
           generate_release_notes: true
+
+  build-macos:
+    name: Build gaje-cli (gaje-cli-macos-aarch64, optional)
+    needs: publish-release
+    runs-on: macos-15
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-gaje-cli-macos-aarch64
+
+      - name: Build macOS ARM64 binary
+        run: |
+          cargo build --release --bin gaje-cli --target aarch64-apple-darwin --no-default-features --features "native,gpu"
+          mkdir -p dist
+          cp target/aarch64-apple-darwin/release/gaje-cli dist/gaje-cli-macos-aarch64
+          shasum -a 256 dist/gaje-cli-macos-aarch64 > dist/SHA256SUMS-macos.txt
+
+      - name: Attach macOS binary to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/gaje-cli-macos-aarch64
+            dist/SHA256SUMS-macos.txt
