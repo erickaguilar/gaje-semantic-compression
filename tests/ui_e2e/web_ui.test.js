@@ -324,4 +324,44 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
     });
     await expect(dropOverlay).toBeHidden();
   });
+
+  test('11. Phase 3 UI/UX: 4 Starter Cards, Edit/Regenerate, y2k-light #2c5234 Accent & Code Copy', async ({ page }) => {
+    await gotoApp(page);
+
+    // 11.1 Four contextual starter cards including local .gaje trigger
+    const starters = page.locator('.starter-card');
+    await expect(starters).toHaveCount(4, { timeout: 10000 });
+    await expect(page.locator('.starter-card[data-action="load-local-gaje"]')).toBeVisible();
+
+    // 11.2 User message edit button populates composer & light theme uses Forest Jade (#2c5234)
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'light');
+      window.ChatComposerController?.addMessage('Prompt editable de prueba', 'user');
+    });
+    const userMsg = page.locator('.message.user').last();
+    await expect(userMsg).toHaveCSS('border-right-color', 'rgb(44, 82, 52)');
+    await expect(userMsg).toHaveCSS('border-radius', '0px');
+    await userMsg.locator('.msg-edit-btn').click();
+    await expect(page.locator('#user-input')).toHaveValue('Prompt editable de prueba');
+    await expect(page.locator('#send-btn')).toBeEnabled();
+
+    // 11.3 Assistant message renders TTFT/tokens telemetry, regenerate button & code block copy feedback
+    await page.evaluate(() => {
+      window.ChatComposerController?.addMessage(
+        '```rust\nfn dot(a: &[f32], b: &[f32]) -> f32 { a.iter().zip(b).map(|(x,y)| x*y).sum() }\n```',
+        'bot',
+        { latency_ms: 350, ttft_ms: 42, tokens_per_second: '56.1', completion_tokens: 18 }
+      );
+    });
+    const botMsg = page.locator('.message.bot').last();
+    await expect(botMsg.locator('.pill-ttft')).toContainText('TTFT 42ms');
+    await expect(botMsg.locator('.pill-tokens')).toContainText('18 tok');
+    await expect(botMsg.locator('.msg-regen-btn')).toBeVisible();
+    await expect(botMsg.locator('.code-lang')).toHaveText('RUST');
+
+    const codeCopyBtn = botMsg.locator('.code-copy-btn');
+    await codeCopyBtn.click();
+    await expect(codeCopyBtn).toHaveClass(/copied/);
+    await expect(codeCopyBtn).toContainText('Copiado');
+  });
 });
