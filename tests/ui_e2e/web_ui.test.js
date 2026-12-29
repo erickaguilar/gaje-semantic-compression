@@ -27,10 +27,12 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
     await expect(brand).toBeVisible();
     await expect(brand).toContainText('GAJE');
 
-    // 1.3 Verificar controles principales de navegación, historial y menú
-    await expect(page.locator('#y2k-menu-btn')).toBeVisible();
-    await expect(page.locator('#y2k-open-sidebar-btn')).toBeVisible();
-    await expect(page.locator('#chat-overflow-menu-btn')).toBeVisible();
+    // 1.3 Verificar header unificado (sin barra duplicada #chat-toolbar) y controles principales dentro de header.y2k-header
+    await expect(page.locator('#chat-toolbar')).toHaveCount(0);
+    const header = page.locator('header.y2k-header');
+    await expect(header.locator('#y2k-menu-btn')).toBeVisible();
+    await expect(header.locator('#y2k-open-sidebar-btn')).toBeVisible();
+    await expect(header.locator('#chat-overflow-menu-btn')).toBeVisible();
 
     // 1.4 Verificar el área de entrada del chat
     const userInput = page.locator('#user-input');
@@ -120,7 +122,7 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
     await expect(page.locator('#chat-window')).toContainText(promptText);
   });
 
-  test('5. Minimalist Header Navigation Links (Chat-Only)', async ({ page }) => {
+  test('5. Minimalist Header Menu (PWA & Tri-Theme Only, No Redundant Nav Links)', async ({ page }) => {
     await gotoApp(page);
 
     const menuBtn = page.locator('#y2k-menu-btn');
@@ -129,14 +131,15 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
     const dropdown = page.locator('#y2k-menu-dropdown');
     await expect(dropdown).toBeVisible();
 
-    // Verificar navegación exclusiva de chat (sin arquitectura ni docs)
-    const chatLink = dropdown.locator('a[href="index.html"]');
-    const archLink = dropdown.locator('a[href="architecture.html"]');
-    const docsLink = dropdown.locator('a[href="docs.html"]');
+    // Sin enlaces redundantes (Chat Sandbox, Historial, arquitectura ni docs)
+    await expect(dropdown.locator('a[href="index.html"]')).toHaveCount(0);
+    await expect(dropdown.locator('#header-open-sidebar-btn')).toHaveCount(0);
+    await expect(dropdown.locator('a[href="architecture.html"]')).toHaveCount(0);
+    await expect(dropdown.locator('a[href="docs.html"]')).toHaveCount(0);
 
-    await expect(chatLink).toBeVisible();
-    await expect(archLink).toHaveCount(0);
-    await expect(docsLink).toHaveCount(0);
+    // Mantiene selector Tri-Theme y acción PWA
+    await expect(dropdown.locator('#pwa-install-btn')).toBeVisible();
+    await expect(dropdown.locator('.y2k-theme-opt-btn')).toHaveCount(3);
   });
 
   test('6. Mobile-First Viewport & Tri-Theme Invariants (.y2k-header overflow & 0px light radius)', async ({ page }) => {
