@@ -161,7 +161,7 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
       expect(headerOverflow.overflowY).not.toBe('hidden');
 
       // Core control buttons must remain visible and inside viewport bounds
-      for (const selector of ['#y2k-menu-btn', '#y2k-open-sidebar-btn', '#chat-overflow-menu-btn', '#send-btn']) {
+      for (const selector of ['#header-model-pill', '#header-new-chat-btn', '#y2k-menu-btn', '#y2k-open-sidebar-btn', '#chat-overflow-menu-btn', '#send-btn']) {
         const el = page.locator(selector);
         await expect(el).toBeVisible();
         const box = await el.boundingBox();
@@ -173,6 +173,7 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
       // In y2k-light (Scandinavian Design), buttons/panels must maintain 0px border-radius
       if (theme === 'light') {
         await expect(page.locator('#send-btn')).toHaveCSS('border-radius', '0px');
+        await expect(page.locator('#header-model-pill')).toHaveCSS('border-radius', '0px');
       }
     }
   });
@@ -219,5 +220,45 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
 
     await engineSelect.selectOption('wasm');
     expect(await page.evaluate(() => window.ChatState.engineMode)).toBe('wasm');
+  });
+
+  test('9. Phase 1 UI/UX: Live Model Pill, Quick New Chat Button & Zero Native Confirm/Alert', async ({ page }) => {
+    let nativeDialogFired = false;
+    page.on('dialog', async (dialog) => {
+      nativeDialogFired = true;
+      await dialog.dismiss();
+    });
+
+    await gotoApp(page);
+
+    // 9.1 Clicking #header-model-pill opens #chat-actions-dropdown and syncs engine mode
+    const modelPill = page.locator('#header-model-pill');
+    await expect(modelPill).toBeVisible();
+    await modelPill.click();
+    await expect(page.locator('#chat-actions-dropdown')).toBeVisible();
+
+    await page.locator('#engine-mode-select').selectOption('wasm');
+    await expect(page.locator('#header-model-pill-mode')).toHaveText('WASM');
+    await page.locator('#engine-mode-select').selectOption('native');
+    await expect(page.locator('#header-model-pill-mode')).toHaveText('Nativo');
+
+    // Close dropdown by clicking pill again
+    await modelPill.click();
+    await expect(page.locator('#chat-actions-dropdown')).toBeHidden();
+
+    // 9.2 Quick "+" new chat button in unified header starts a fresh session
+    const prevSession = await page.evaluate(() => window.ChatSidebarController?.activeSessionId);
+    await page.locator('#header-new-chat-btn').click();
+    const nextSession = await page.evaluate(() => window.ChatSidebarController?.activeSessionId);
+    expect(nextSession).not.toBe(prevSession);
+
+    // 9.3 Sidebar "Limpiar" arms inline 2-step confirmation without native window.confirm()
+    await page.locator('#y2k-open-sidebar-btn').click();
+    const clearBtn = page.locator('#sidebar-clear-btn');
+    await expect(clearBtn).toBeVisible();
+    await clearBtn.click();
+    await expect(clearBtn).toHaveAttribute('data-confirm-armed', 'true');
+    await expect(clearBtn).toContainText('¿Seguro?');
+    expect(nativeDialogFired).toBe(false);
   });
 });
