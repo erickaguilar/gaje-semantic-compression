@@ -351,9 +351,11 @@ impl GajeFlatFileReader {
             config.n_head = desc.n_head;
             config.n_head_kv = desc.n_head_kv;
             config.n_blocks = desc.n_blocks;
-            config.config.rope_base = desc.rope_base;
-            config.config.rope_style = desc.rope_style;
-            config.config.ffn_act = desc.ffn_act;
+            if config.config.state != "born" {
+                config.config.rope_base = desc.rope_base;
+                config.config.rope_style = desc.rope_style;
+                config.config.ffn_act = desc.ffn_act;
+            }
             config.config.unpermute_weights = desc.qk_permute;
         }
 
@@ -447,7 +449,7 @@ impl GajeFlatFileReader {
 
             let w_down = self.get_linear(&format!("{}ffn_down", p), block_size)?;
 
-            let attn = GenomicAttention::new(
+            let mut attn = GenomicAttention::new(
                 config.n_head,
                 config.n_head_kv,
                 head_dim,
@@ -456,6 +458,12 @@ impl GajeFlatFileReader {
                 config.config.rope_base,
                 config.config.rope_style.clone(),
             );
+            if let Some(qn_entry) = self.tensor_map.get(&format!("{}attn_q_norm", p)) {
+                attn.q_norm = Some(self.get_f32_slice(qn_entry.dna_off, qn_entry.dna_len));
+            }
+            if let Some(kn_entry) = self.tensor_map.get(&format!("{}attn_k_norm", p)) {
+                attn.k_norm = Some(self.get_f32_slice(kn_entry.dna_off, kn_entry.dna_len));
+            }
 
             let mut block = RustGenomicBlock::new(
                 i,

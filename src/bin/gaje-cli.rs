@@ -516,29 +516,53 @@ struct SwarmArgs {
 
 #[derive(Args, Debug)]
 struct BirthArgs {
-    /// Nombre del organismo nacido (por defecto: max)
-    #[arg(short, long, default_value = "max")]
+    /// Nombre del organismo nacido (por defecto: gaje_asym_512)
+    #[arg(short, long, default_value = "gaje_asym_512")]
     name: String,
 
-    /// Dimensión oculta del modelo (por defecto: 256)
-    #[arg(long, default_value_t = 256)]
+    /// Perfil arquitectónico: asym-laser (Propuesta B: Attn Q4_0 + FFN Q2_0), bitnet-born (Propuesta A: I2_S + SubLN + ReLU²), q4-modern (Propuesta C: Q4_0 puro), legacy-q2
+    #[arg(long, default_value = "asym-laser")]
+    arch_profile: String,
+
+    /// Dimensión oculta del modelo (por defecto: 512)
+    #[arg(long, default_value_t = 512)]
     dim: usize,
 
-    /// Número de capas transformer (por defecto: 8)
-    #[arg(long, default_value_t = 8)]
+    /// Número de capas transformer (por defecto: 12)
+    #[arg(long, default_value_t = 12)]
     layers: usize,
 
-    /// Número de cabezas de atención (por defecto: 4)
-    #[arg(long, default_value_t = 4)]
+    /// Número de cabezas de atención Query (por defecto: 8)
+    #[arg(long, default_value_t = 8)]
     heads: usize,
 
-    /// Dimensión intermedia FFN (por defecto: 768)
-    #[arg(long, default_value_t = 768)]
+    /// Número de cabezas KV para GQA (opcional; por defecto auto GQA 4:1 o 3:1 si es divisible)
+    #[arg(long)]
+    kv_heads: Option<usize>,
+
+    /// Dimensión intermedia FFN (por defecto: 1344)
+    #[arg(long, default_value_t = 1344)]
     ffn_dim: usize,
 
-    /// Tamaño de vocabulario (por defecto: 49152, compatible con SmolLM2/GAJE GTOK)
-    #[arg(long, default_value_t = 49152)]
+    /// Función de activación FFN (opcional; por defecto silu o relu2 para bitnet-born; soporta silu, geglu, relu2)
+    #[arg(long)]
+    ffn_act: Option<String>,
+
+    /// Tamaño de vocabulario (por defecto: 8192, manteniendo presión V/D <= 16 en D=512)
+    #[arg(long, default_value_t = 8192)]
     vocab_size: usize,
+
+    /// Habilitar QK-Norm (RMSNorm por cabeza sobre Q y K antes de RoPE)
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    qk_norm: bool,
+
+    /// Compartir pesos entre token_embd y lm_head (Tied Embeddings)
+    #[arg(long, default_value_t = false)]
+    tie_embeddings: bool,
+
+    /// Semilla determinista para inicialización estadística escalada
+    #[arg(long, default_value_t = 42)]
+    seed: u64,
 
     /// Ruta de salida del archivo .gaje
     #[arg(short, long)]
@@ -598,6 +622,14 @@ struct TrainBornArgs {
     /// Número de capas superiores a entrenar (Ladder training, e.g. 4 para entrenar solo bloques 8-11 + LM Head). Por defecto: todas
     #[arg(short = 'l', long = "train-layers")]
     train_layers: Option<usize>,
+
+    /// Congelar lm_head durante la crianza (recomendado en Fases 1-2 del protocolo de crianza)
+    #[arg(long, default_value_t = false)]
+    freeze_lm_head: bool,
+
+    /// Activar schedule de tasa de aprendizaje WSD (Warmup 10% - Stable 70% - Decay 20%)
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    wsd: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1159,39 +1191,106 @@ fn handle_swarm(args: &SwarmArgs) -> Result<(), Box<dyn std::error::Error + Send
 fn handle_birth(args: &BirthArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use _impl::io::config::ModelConfig;
     use _impl::io::flat_writer::save_genomic_flat_q;
-    use _impl::nn::llm::birth::{create_born_organism, BornConfig};
+    use _impl::nn::llm::birth::{create_born_organism_with_spec, BornArchProfile, BornSpec};
     use std::path::Path;
+
+    let profile = BornArchProfile::from_str_opt(&args.arch_profile).ok_or_else(|| {
+        format!(
+            "Perfil '{}' no reconocido. Opciones válidas: asym-laser, bitnet-born, q4-modern, legacy-q2",
+            args.arch_profile
+        )
+    })?;
+
+    let kv_heads = args.kv_heads.unwrap_or_else(|| {
+        if profile == BornArchProfile::LegacyQ2 {
+            args.heads
+        } else if args.heads >= 4 && args.heads % 4 == 0 {
+            args.heads / 4
+        } else if args.heads >= 3 && args.heads % 3 == 0 {
+            args.heads / 3
+        } else if args.heads >= 2 && args.heads % 2 == 0 {
+            args.heads / 2
+        } else {
+            args.heads
+        }
+    });
+    if args.heads == 0 || args.dim % args.heads != 0 {
+        return Err(format!(
+            "dim ({}) debe ser divisible entre heads ({})",
+            args.dim, args.heads
+        )
+        .into());
+    }
+    if kv_heads == 0 || args.heads % kv_heads != 0 {
+        return Err(format!(
+            "heads ({}) debe ser múltiplo de kv-heads ({})",
+            args.heads, kv_heads
+        )
+        .into());
+    }
+
+    let ffn_act = args
+        .ffn_act
+        .clone()
+        .unwrap_or_else(|| profile.default_ffn_act().to_string());
+    let rope_base = if profile == BornArchProfile::BitNetBorn {
+        500_000.0f32
+    } else {
+        100_000.0f32
+    };
 
     let output_path = args
         .output
         .clone()
         .unwrap_or_else(|| format!("models/born/{}.gaje", args.name));
 
-    println!("\n🧬 GAJE PROTOCOLO DE GÉNESIS — Nacimiento de Organismo en 2-Bits (Q2_0)");
+    let scheme_desc = match profile {
+        BornArchProfile::AsymLaser => "Asym-Laser (Atención Q4_0 + FFN Q2_0 + Emb FP32)",
+        BornArchProfile::BitNetBorn => "BitNet-Born (Cuerpo I2_S ternario + SubLN + ReLU²)",
+        BornArchProfile::Q4Modern => "Q4-Modern (Cuerpo Q4_0 uniforme + Emb FP32)",
+        BornArchProfile::LegacyQ2 => "Legacy Q2_0 (2.0 bits/peso uniforme)",
+    };
+
+    println!("\n🧬 GAJE PROTOCOLO DE GÉNESIS v2 — Nacimiento Multi-Perfil (.gaje)");
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     println!("  • Nombre del Organismo : {}", args.name);
-    println!("  • Dimensión Oculta     : {}", args.dim);
+    println!("  • Perfil Arquitectónico: {} — {}", profile.as_str(), scheme_desc);
+    println!("  • Dimensión Oculta     : {} (head_dim={})", args.dim, args.dim / args.heads);
     println!("  • Capas Neuronales     : {}", args.layers);
-    println!("  • Cabezas de Atención  : {}", args.heads);
-    println!("  • Dimensión FFN        : {}", args.ffn_dim);
-    println!("  • Tamaño Vocabulario   : {} tokens", args.vocab_size);
-    println!("  • Esquema de Pesos     : Q2_0 (2.0 bits/peso, Constelación Cuaternaria)");
+    println!("  • Atención (GQA)       : {} Q heads / {} KV heads", args.heads, kv_heads);
+    println!("  • Dimensión FFN / Act  : {} ({})", args.ffn_dim, ffn_act);
+    println!(
+        "  • Vocabulario          : {} tokens (presión ρ = {:.2})",
+        args.vocab_size,
+        args.vocab_size as f32 / args.dim as f32
+    );
+    println!(
+        "  • Estabilidad          : QK-Norm={} | TiedEmb={} | Seed={}",
+        args.qk_norm, args.tie_embeddings, args.seed
+    );
     println!("  • Destino del Organismo: {}", output_path);
 
-    let config = BornConfig {
+    let spec = BornSpec {
         name: args.name.clone(),
+        profile,
         vocab_size: args.vocab_size,
         dim: args.dim,
         n_layers: args.layers,
         n_heads: args.heads,
+        n_heads_kv: kv_heads,
         intermediate_dim: args.ffn_dim,
+        ffn_act: ffn_act.clone(),
+        rope_base,
+        qk_norm: args.qk_norm,
+        tie_embeddings: args.tie_embeddings,
         eps: 1e-6,
-        k_wta_ratio: 0.15,
+        k_wta_ratio: 0.0,
+        seed: args.seed,
     };
 
-    println!("\n⏳ Inicializando genoma conforme y tensores cuaternarios...");
+    println!("\n⏳ Inicializando genoma con escala residual 1/√(2L)...");
     let t0 = std::time::Instant::now();
-    let organism = create_born_organism(config);
+    let organism = create_born_organism_with_spec(spec);
     let init_elapsed = t0.elapsed();
     println!("✅ Estructura celular creada en {:.2?}", init_elapsed);
 
@@ -1202,18 +1301,18 @@ fn handle_birth(args: &BirthArgs) -> Result<(), Box<dyn std::error::Error + Send
 
     let arch_config = _impl::io::config::ArchConfig {
         name: args.name.clone(),
-        version: "2.0.0-born".to_string(),
-        tokenizer_id: "gpt2".to_string(),
-        rope_base: 10000.0,
-        ffn_act: "silu".to_string(),
+        version: format!("2.1.0-born-{}", profile.as_str()),
+        tokenizer_id: "gtok".to_string(),
+        rope_base,
+        ffn_act,
         use_genomic_norm: false,
-        rope_style: "rope".to_string(),
+        rope_style: "split".to_string(),
         anchor_threshold: 0.1,
         ffn_anchor_threshold: 0.1,
         rna_threshold: 0.5,
         unpermute_weights: false,
         apply_smollm_rope_patch: false,
-        tie_word_embeddings: false,
+        tie_word_embeddings: args.tie_embeddings,
         dni: _impl::io::config::default_dni(),
         state: "born".to_string(),
     };
@@ -1222,7 +1321,7 @@ fn handle_birth(args: &BirthArgs) -> Result<(), Box<dyn std::error::Error + Send
         config: arch_config,
         n_embd: args.dim,
         n_head: args.heads,
-        n_head_kv: args.heads,
+        n_head_kv: kv_heads,
         n_blocks: args.layers,
         vocab_size: Some(args.vocab_size),
         eps: 1e-6,
@@ -1250,7 +1349,7 @@ fn handle_birth(args: &BirthArgs) -> Result<(), Box<dyn std::error::Error + Send
         &organism,
         &model_config,
         tokenizer_obj.as_ref(),
-        3,
+        profile.header_quant_format(),
     )?;
     let write_elapsed = t_write.elapsed();
 
@@ -1474,21 +1573,26 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
     let train_blocks = args.train_layers.unwrap_or(total_blocks).min(total_blocks);
 
     println!(
-        "  • Capas en Crianza    : {}/{} bloques superiores + LM Head{}",
+        "  • Capas en Crianza    : {}/{} bloques superiores{} | WSD={}",
         train_blocks,
         total_blocks,
-        if train_blocks < total_blocks {
-            " (Ladder Training)"
+        if args.freeze_lm_head {
+            " (LM Head congelado)"
+        } else if train_blocks < total_blocks {
+            " + LM Head (Ladder Training)"
         } else {
-            " (Full Body)"
-        }
+            " + LM Head (Full Body)"
+        },
+        args.wsd
     );
 
-    println!("\n🔥 Iniciando bucle de entrenamiento STE cuaternario...");
+    println!("\n🔥 Iniciando bucle de entrenamiento STE paralelo (acumulación por secuencia)...");
     let t_start = std::time::Instant::now();
     let mut initial_loss = 0.0f32;
     let mut final_loss = 0.0f32;
     let n_seqs = sequences.len();
+    let total_steps = (args.epochs * n_seqs).max(1);
+    let mut global_step = 0usize;
 
     use std::io::Write;
     for epoch in 1..=args.epochs {
@@ -1497,13 +1601,28 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
         let mut ep_toks = 0usize;
 
         for (seq_idx, seq) in sequences.iter().enumerate() {
+            let step_lr = if args.wsd && total_steps >= 10 {
+                let frac = global_step as f32 / total_steps as f32;
+                if frac < 0.10 {
+                    args.lr * ((frac / 0.10).max(0.1))
+                } else if frac < 0.80 {
+                    args.lr
+                } else {
+                    let decay_frac = (frac - 0.80) / 0.20;
+                    args.lr * (1.0 - 0.9 * decay_frac).max(0.1)
+                }
+            } else {
+                args.lr
+            };
+            global_step += 1;
+
             let loss = model.train_sequence_cached_layerwise_core(
                 seq.clone(),
-                args.lr,
+                step_lr,
                 train_blocks,
                 args.gclip,
                 args.lr_decay,
-                true,
+                !args.freeze_lm_head,
                 None,
             )?;
             let n_tok = seq.len().saturating_sub(1);

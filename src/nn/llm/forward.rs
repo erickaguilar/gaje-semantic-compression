@@ -821,8 +821,22 @@ impl GenomicLLM {
         let start = n.saturating_sub(n_train_blocks);
         let t0 = std::time::Instant::now();
         let n_tok = tokens.len() - 1;
+        let n_active = n.saturating_sub(start);
+        let mut block_accums: Vec<crate::nn::block::BlockGradAccum> = (0..n_active)
+            .map(|_| crate::nn::block::BlockGradAccum::with_capacity(n_tok))
+            .collect();
+        let mut lm_inputs: Vec<Vec<f32>> = if train_lm_head {
+            Vec::with_capacity(n_tok)
+        } else {
+            Vec::new()
+        };
+        let mut lm_grads: Vec<Vec<f32>> = if train_lm_head {
+            Vec::with_capacity(n_tok)
+        } else {
+            Vec::new()
+        };
 
-        for i in 0..tokens.len() - 1 {
+        for i in 0..n_tok {
             if let Some(every) = progress_every {
                 if i > 0 && i % every == 0 {
                     eprintln!(
@@ -863,25 +877,46 @@ impl GenomicLLM {
                 d_logits[j] = exps[j] / sum_e;
             }
             d_logits[target] -= 1.0;
+
             if train_lm_head {
-                self.lm_head
-                    .refine_with_grads_core(h_norm.clone(), d_logits.clone(), lr)?;
+                lm_inputs.push(h_norm.clone());
+                lm_grads.push(d_logits.clone());
             }
 
-            let d_h = self.lm_head.backward_core(d_logits)?;
-            let mut d_out = crate::compute::kernels::rms_norm_backward(
-                &h_norm,
-                &d_h,
-                &self.output_norm,
-                self.eps,
-            );
-            for b in (start..n).rev() {
-                let depth = (n - 1 - b) as f32;
-                let lr_b = lr * lr_decay.powf(depth);
-                d_out = self.blocks[b].backward_core_cached(&caches[b], d_out, lr_b, gclip)?;
+            if n_active > 0 {
+                let d_h = self.lm_head.backward_core(d_logits)?;
+                let mut d_out = crate::compute::kernels::rms_norm_backward(
+                    &h_norm,
+                    &d_h,
+                    &self.output_norm,
+                    self.eps,
+                );
+                for b in (start..n).rev() {
+                    d_out = self.blocks[b].backward_core_cached_accum(
+                        &caches[b],
+                        d_out,
+                        gclip,
+                        &mut block_accums[b - start],
+                    )?;
+                }
             }
         }
-        Ok(total_loss / (tokens.len() - 1) as f32)
+
+        // Una sola actualización paralela por secuencia (gradiente medio 1/T para estabilidad en 12+ capas)
+        let seq_scale = 1.0f32 / (n_tok.max(1) as f32);
+        if train_lm_head && !lm_inputs.is_empty() {
+            let in_refs: Vec<&[f32]> = lm_inputs.iter().map(|v| v.as_slice()).collect();
+            let g_refs: Vec<&[f32]> = lm_grads.iter().map(|v| v.as_slice()).collect();
+            self.lm_head
+                .refine_with_grads_batch_core(&in_refs, &g_refs, lr * seq_scale, false)?;
+        }
+        for b in (start..n).rev() {
+            let depth = (n - 1 - b) as f32;
+            let lr_b = lr * lr_decay.powf(depth) * seq_scale;
+            self.blocks[b].apply_grad_accum(&block_accums[b - start], lr_b)?;
+        }
+
+        Ok(total_loss / (n_tok as f32))
     }
 
     /// Entrenamiento con regularización "aprender sin olvidar": añade un término KL de

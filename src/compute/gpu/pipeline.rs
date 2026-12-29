@@ -851,6 +851,10 @@ impl GpuComputePipelines {
     }
 }
 
+#[cfg(feature = "gpu")]
+static GPU_PIPELINES_INITIALIZED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 // Global Singleton Pipelines
 #[cfg(feature = "gpu")]
 lazy_static::lazy_static! {
@@ -858,6 +862,7 @@ lazy_static::lazy_static! {
         GLOBAL_GPU_CONTEXT.as_ref().and_then(|ctx| {
             match GpuComputePipelines::new(ctx.clone()) {
                 Ok(pipes) => {
+                    GPU_PIPELINES_INITIALIZED.store(true, std::sync::atomic::Ordering::Release);
                     eprintln!("🚀 [GPU Pipelines] Shaders de Cómputo WGSL compilados y listos en GPU.");
                     Some(Arc::new(pipes))
                 }
@@ -940,6 +945,9 @@ pub fn gpu_rms_norm(x: &[f32], weight: &[f32], eps: f32) -> Option<Vec<f32>> {
 pub fn invalidate_gpu_weights_cache(ptr: *const f32) {
     #[cfg(feature = "gpu")]
     {
+        if !GPU_PIPELINES_INITIALIZED.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         if let Some(ref pipes) = *GLOBAL_GPU_PIPELINES {
             let key = ptr as usize;
             if let Ok(mut cache) = pipes.gemv_weights_cache.lock() {

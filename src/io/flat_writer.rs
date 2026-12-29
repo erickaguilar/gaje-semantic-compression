@@ -244,6 +244,22 @@ pub fn save_genomic_flat_q(
                 &mut current_offset,
             );
         }
+        if let Some(ref q_norm) = blk.attn.q_norm {
+            add_raw_f32(
+                &format!("{}attn_q_norm", p),
+                q_norm,
+                &mut tasks,
+                &mut current_offset,
+            );
+        }
+        if let Some(ref k_norm) = blk.attn.k_norm {
+            add_raw_f32(
+                &format!("{}attn_k_norm", p),
+                k_norm,
+                &mut tasks,
+                &mut current_offset,
+            );
+        }
         if let Some(qkv) = &blk.fused_qkv {
             add_linear(
                 &format!("{}attn_qkv", p),
@@ -395,6 +411,8 @@ pub fn save_genomic_flat_q(
         8 // BitNet b1.58
     } else if config.config.ffn_act == "geglu" || name_lower.contains("gemma") {
         5 // Gemma
+    } else if config.config.state == "born" {
+        6 // Qwen3/Modern Born (ChatML + split RoPE + GQA)
     } else if config.n_embd == 576 || config.n_embd == 960 {
         2 // SmolLM
     } else if config.n_embd == 896

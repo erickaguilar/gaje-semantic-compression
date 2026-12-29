@@ -67,6 +67,63 @@ fn apply_rope_heads_f64(
     }
 }
 
+/// Aplica RMSNorm por cabeza (`head_dim`) in-place sobre un vector `[heads * head_dim]`.
+#[inline]
+pub fn apply_head_rms_norm(
+    vec: &mut [f32],
+    heads: usize,
+    head_dim: usize,
+    weight: &[f32],
+    eps: f32,
+) {
+    if weight.len() != head_dim || head_dim == 0 {
+        return;
+    }
+    for h in 0..heads {
+        let off = h * head_dim;
+        if off + head_dim > vec.len() {
+            break;
+        }
+        let slice = &mut vec[off..off + head_dim];
+        let mut sum_sq = 0.0f32;
+        for &v in slice.iter() {
+            sum_sq += v * v;
+        }
+        let inv_rms = 1.0f32 / (sum_sq / head_dim as f32 + eps).sqrt();
+        for i in 0..head_dim {
+            slice[i] = slice[i] * inv_rms * weight[i];
+        }
+    }
+}
+
+/// Backward de RMSNorm por cabeza (`head_dim`) in-place sobre `d_vec` usando la entrada pre-norma `x_pre`.
+#[inline]
+pub fn apply_head_rms_norm_backward(
+    x_pre: &[f32],
+    d_vec: &mut [f32],
+    heads: usize,
+    head_dim: usize,
+    weight: &[f32],
+    eps: f32,
+) {
+    if weight.len() != head_dim || head_dim == 0 {
+        return;
+    }
+    for h in 0..heads {
+        let off = h * head_dim;
+        if off + head_dim > x_pre.len() || off + head_dim > d_vec.len() {
+            break;
+        }
+        let dx = crate::compute::kernels::rms_norm_backward(
+            &x_pre[off..off + head_dim],
+            &d_vec[off..off + head_dim],
+            weight,
+            eps,
+        );
+        d_vec[off..off + head_dim].copy_from_slice(&dx);
+    }
+}
+
 /// Precisión de almacenamiento de la caché KV (acumuladores Q·K^T y Softmax siempre en f32).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KvCacheQuant {
@@ -130,6 +187,8 @@ pub struct GenomicAttention {
     pub kv_quant: KvCacheQuant,
     pub cached_token_ids: Vec<usize>,
     pub rmsnorm_weight: Vec<f32>,
+    pub q_norm: Option<Vec<f32>>,
+    pub k_norm: Option<Vec<f32>>,
     pub eps: f32,
     pub rope_base: f32,
     pub rope_style: String,
@@ -158,6 +217,8 @@ impl GenomicAttention {
             kv_quant: KvCacheQuant::F32,
             cached_token_ids: Vec::new(),
             rmsnorm_weight,
+            q_norm: None,
+            k_norm: None,
             eps,
             rope_base,
             rope_style,
@@ -223,6 +284,13 @@ impl GenomicAttention {
         let mut v_buf = v;
         if v_buf.len() < n_head_kv * head_dim {
             v_buf.resize(n_head_kv * head_dim, 0.0);
+        }
+
+        if let Some(ref qn) = self.q_norm {
+            apply_head_rms_norm(&mut q_rope, n_head, head_dim, qn, self.eps);
+        }
+        if let Some(ref kn) = self.k_norm {
+            apply_head_rms_norm(&mut k_rope, n_head_kv, head_dim, kn, self.eps);
         }
 
         apply_rope_heads_f64(
@@ -419,6 +487,12 @@ impl GenomicAttention {
         let scale = 1.0 / (head_dim as f32).sqrt();
 
         let (mut q_rope, mut k_rope) = (q, k);
+        if let Some(ref qn) = self.q_norm {
+            apply_head_rms_norm(&mut q_rope, n_head, head_dim, qn, self.eps);
+        }
+        if let Some(ref kn) = self.k_norm {
+            apply_head_rms_norm(&mut k_rope, n_head_kv, head_dim, kn, self.eps);
+        }
         let is_split = self.rope_style == "split";
         apply_rope_heads_f64(
             &mut q_rope,
@@ -548,11 +622,20 @@ impl GenomicAttention {
             }
         }
 
-        // Invertir RoPE sobre d_q (la rotación es ortogonal: rotar por -theta)
+        // Invertir RoPE sobre d_q y d_k (la rotación es ortogonal: rotar por -theta)
         let is_split = self.rope_style == "split";
         apply_rope_heads_f64(
             &mut d_q,
             n_head,
+            head_dim,
+            pos,
+            self.rope_base,
+            is_split,
+            true,
+        );
+        apply_rope_heads_f64(
+            &mut d_k,
+            n_head_kv,
             head_dim,
             pos,
             self.rope_base,

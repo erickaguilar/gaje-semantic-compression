@@ -83,15 +83,26 @@ impl GenomicLinear {
                         }
                         for b in 0..n_blocks {
                             let block = db[row_off + b];
-                            let scale = block.scale.to_f32();
-                            let min = block.min.to_f32();
-                            for k in 0..self.block_size {
-                                let j = b * self.block_size + k;
-                                if j >= in_f {
-                                    break;
+                            let gs = g * block.scale.to_f32();
+                            let gm = g * block.min.to_f32();
+                            let base = b * 32;
+                            if base + 32 <= in_f {
+                                let dst = &mut acc[base..base + 32];
+                                for byte_idx in 0..16 {
+                                    let byte = block.qs[byte_idx];
+                                    let q0 = (byte & 0x0F) as f32;
+                                    let q1 = (byte >> 4) as f32;
+                                    dst[byte_idx * 2] += q0 * gs + gm;
+                                    dst[byte_idx * 2 + 1] += q1 * gs + gm;
                                 }
-                                let q = block.q_value(k) as f32;
-                                acc[j] += g * (q * scale + min);
+                            } else {
+                                for k in 0..self.block_size {
+                                    let j = base + k;
+                                    if j >= in_f {
+                                        break;
+                                    }
+                                    acc[j] += (block.q_value(k) as f32) * gs + gm;
+                                }
                             }
                         }
                     }
@@ -102,13 +113,11 @@ impl GenomicLinear {
                         }
                         for b in 0..n_blocks {
                             let block = db[row_off + b];
-                            let scale = block.scale.to_f32();
-                            for k in 0..self.block_size {
-                                let j = b * self.block_size + k;
-                                if j >= in_f {
-                                    break;
-                                }
-                                acc[j] += g * (block.qs[k] as f32) * scale;
+                            let gs = g * block.scale.to_f32();
+                            let base = b * 32;
+                            let lim = (base + 32).min(in_f);
+                            for (k, j) in (base..lim).enumerate() {
+                                acc[j] += (block.qs[k] as f32) * gs;
                             }
                         }
                     }
@@ -119,15 +128,27 @@ impl GenomicLinear {
                         }
                         for b in 0..n_blocks {
                             let block = db[row_off + b];
-                            let scale = block.scale.to_f32();
-                            let min = block.min.to_f32();
-                            for k in 0..self.block_size {
-                                let j = b * self.block_size + k;
-                                if j >= in_f {
-                                    break;
+                            let gs = g * block.scale.to_f32();
+                            let gm = g * block.min.to_f32();
+                            let base = b * 32;
+                            if base + 32 <= in_f {
+                                let dst = &mut acc[base..base + 32];
+                                for byte_idx in 0..8 {
+                                    let byte = block.qs[byte_idx];
+                                    let off = byte_idx * 4;
+                                    dst[off] += ((byte & 0b11) as f32) * gs + gm;
+                                    dst[off + 1] += (((byte >> 2) & 0b11) as f32) * gs + gm;
+                                    dst[off + 2] += (((byte >> 4) & 0b11) as f32) * gs + gm;
+                                    dst[off + 3] += (((byte >> 6) & 0b11) as f32) * gs + gm;
                                 }
-                                let q = block.q_value(k) as f32;
-                                acc[j] += g * (q * scale + min);
+                            } else {
+                                for k in 0..self.block_size {
+                                    let j = base + k;
+                                    if j >= in_f {
+                                        break;
+                                    }
+                                    acc[j] += (block.q_value(k) as f32) * gs + gm;
+                                }
                             }
                         }
                     }
@@ -136,14 +157,29 @@ impl GenomicLinear {
                         if row_off + n_blocks > db.len() {
                             continue;
                         }
+                        const LUT: [f32; 4] = [-1.0, 0.0, 1.0, 0.0];
                         for b in 0..n_blocks {
                             let block = db[row_off + b];
-                            for k in 0..self.block_size {
-                                let j = b * self.block_size + k;
-                                if j >= in_f {
-                                    break;
+                            let gs = g * block.scale.to_f32();
+                            let base = b * 32;
+                            if base + 32 <= in_f {
+                                let dst = &mut acc[base..base + 32];
+                                for byte_idx in 0..8 {
+                                    let byte = block.qs[byte_idx];
+                                    let off = byte_idx * 4;
+                                    dst[off] += LUT[(byte & 0b11) as usize] * gs;
+                                    dst[off + 1] += LUT[((byte >> 2) & 0b11) as usize] * gs;
+                                    dst[off + 2] += LUT[((byte >> 4) & 0b11) as usize] * gs;
+                                    dst[off + 3] += LUT[((byte >> 6) & 0b11) as usize] * gs;
                                 }
-                                acc[j] += g * block.dequantize_weight(k);
+                            } else {
+                                for k in 0..self.block_size {
+                                    let j = base + k;
+                                    if j >= in_f {
+                                        break;
+                                    }
+                                    acc[j] += (block.trit_value(k) as f32) * gs;
+                                }
                             }
                         }
                     }
@@ -185,214 +221,408 @@ impl GenomicLinear {
         grads: Vec<f32>,
         lr: f32,
     ) -> Result<(), String> {
-        match &mut self.weight_db {
-            WeightDatabase::GenomicQ2_0(_)
-            | WeightDatabase::GenomicQ4_0(_)
-            | WeightDatabase::GenomicQ8_0(_) => {}
-            _ => return self.refine_with_grads_core(input, grads, lr),
-        }
+        let inputs = [input.as_slice()];
+        let grad_slices = [grads.as_slice()];
+        self.refine_with_grads_batch_core(&inputs, &grad_slices, lr, true)
+    }
 
-        let bs = self.block_size;
-        if bs == 0 || self.in_features == 0 {
+    /// Actualización de pesos por lotes sobre múltiples tokens `(inputs[t], grads[t])` en una
+    /// sola pasada paralela con Rayon (`par_chunks_mut`), cero alocaciones en heap por fila y
+    /// búfer L1 `[f32; 32]` por bloque cuantizado.
+    ///
+    /// Si `ste_quants` es `true`, además de `scale`/`min` actualiza los códigos discretos (`Q2_0`,
+    /// `Q4_0`, `Q8_0`, `I2_S`) vía Straight-Through Estimator únicamente cuando algún peso del bloque
+    /// supera el umbral matemático `|lr * gw * scale| >= 0.5`.
+    pub fn refine_with_grads_batch_core(
+        &mut self,
+        inputs: &[&[f32]],
+        grads: &[&[f32]],
+        lr: f32,
+        ste_quants: bool,
+    ) -> Result<(), String> {
+        let t_len = inputs.len().min(grads.len());
+        if t_len == 0 || self.in_features == 0 || self.out_features == 0 {
             return Ok(());
         }
-        let n_blk = self.in_features / bs;
         let in_f = self.in_features;
-        let max_scale = 10.0f32;
+        let out_f = self.out_features;
+        let bs = self.block_size;
 
-        // Fase 1 (paralela, solo lectura): acumuladores g_scale/g_min por fila/bloque.
-        let row_updates: Vec<Vec<(f32, f32)>> = match &self.weight_db {
-            WeightDatabase::GenomicQ2_0(db) => (0..self.out_features)
-                .into_par_iter()
-                .map(|i| {
-                    let g = grads.get(i).copied().unwrap_or(0.0);
-                    if g == 0.0 {
-                        return Vec::new();
-                    }
-                    let row_off = i * n_blk;
-                    if row_off + n_blk > db.len() {
-                        return Vec::new();
-                    }
-                    let mut per_row = Vec::with_capacity(n_blk);
-                    for b in 0..n_blk {
-                        let block = db[row_off + b];
-                        let mut g_scale = 0.0f32;
-                        let mut g_min = 0.0f32;
-                        for k in 0..bs {
-                            let j = b * bs + k;
-                            if j >= in_f {
-                                break;
-                            }
-                            let x = input.get(j).copied().unwrap_or(0.0);
-                            let q = block.q_value(k) as f32;
-                            g_scale += g * x * q;
-                            g_min += g * x;
-                        }
-                        per_row.push((g_scale, g_min));
-                    }
-                    per_row
-                })
-                .collect(),
-            WeightDatabase::GenomicQ4_0(db) => (0..self.out_features)
-                .into_par_iter()
-                .map(|i| {
-                    let g = grads.get(i).copied().unwrap_or(0.0);
-                    if g == 0.0 {
-                        return Vec::new();
-                    }
-                    let row_off = i * n_blk;
-                    if row_off + n_blk > db.len() {
-                        return Vec::new();
-                    }
-                    let mut per_row = Vec::with_capacity(n_blk);
-                    for b in 0..n_blk {
-                        let block = db[row_off + b];
-                        let min = block.min.to_f32();
-                        let mut g_scale = 0.0f32;
-                        let mut g_min = 0.0f32;
-                        for k in 0..bs {
-                            let j = b * bs + k;
-                            if j >= in_f {
-                                break;
-                            }
-                            let x = input.get(j).copied().unwrap_or(0.0);
-                            let q = block.q_value(k) as f32;
-                            g_scale += g * x * q;
-                            g_min += g * x;
-                        }
-                        per_row.push((g_scale, g_min));
-                        let _ = min;
-                    }
-                    per_row
-                })
-                .collect(),
-            WeightDatabase::GenomicQ8_0(db) => (0..self.out_features)
-                .into_par_iter()
-                .map(|i| {
-                    let g = grads.get(i).copied().unwrap_or(0.0);
-                    if g == 0.0 {
-                        return Vec::new();
-                    }
-                    let row_off = i * n_blk;
-                    if row_off + n_blk > db.len() {
-                        return Vec::new();
-                    }
-                    let mut per_row = Vec::with_capacity(n_blk);
-                    for b in 0..n_blk {
-                        let block = db[row_off + b];
-                        let scale = block.scale.to_f32();
-                        let mut g_scale = 0.0f32;
-                        for k in 0..bs {
-                            let j = b * bs + k;
-                            if j >= in_f {
-                                break;
-                            }
-                            let x = input.get(j).copied().unwrap_or(0.0);
-                            g_scale += g * x * (block.qs[k] as f32);
-                        }
-                        per_row.push((g_scale, 0.0));
-                        let _ = scale;
-                    }
-                    per_row
-                })
-                .collect(),
-            _ => unreachable!(),
-        };
-
-        // Fase 2 (serial): aplicar lr a escala/min y a q via STE.
         match &mut self.weight_db {
-            WeightDatabase::GenomicQ2_0(db) => {
+            WeightDatabase::GenomicF32(db) => {
                 let db_mut = db.make_mut();
-                for (i, per_row) in row_updates.iter().enumerate() {
-                    if per_row.is_empty() {
-                        continue;
-                    }
-                    let g = grads.get(i).copied().unwrap_or(0.0);
-                    let row_off = i * n_blk;
-                    for b in 0..n_blk {
-                        let (g_scale, g_min) = per_row[b];
-                        let mut nb = db_mut[row_off + b];
-                        let scale_new =
-                            (nb.scale.to_f32() - lr * g_scale).clamp(-max_scale, max_scale);
-                        nb.scale = half::f16::from_f32(scale_new);
-                        nb.min = half::f16::from_f32(nb.min.to_f32() - lr * g_min);
-                        // STE cuaternario sobre q in {0, 1, 2, 3} (Constelacion 2-bit / ADN):
-                        for k in 0..bs {
-                            let j = b * bs + k;
-                            if j >= in_f {
+                let max_rows = (db_mut.len() / in_f).min(out_f);
+                db_mut[..max_rows * in_f]
+                    .par_chunks_mut(in_f)
+                    .enumerate()
+                    .for_each(|(i, row)| {
+                        for t in 0..t_len {
+                            let g = grads[t].get(i).copied().unwrap_or(0.0);
+                            if g.abs() < 1e-7 {
+                                continue;
+                            }
+                            let lr_g = lr * g;
+                            let inp = inputs[t];
+                            let lim = in_f.min(inp.len());
+                            for j in 0..lim {
+                                row[j] -= lr_g * inp[j];
+                            }
+                        }
+                    });
+                #[cfg(feature = "gpu")]
+                crate::compute::gpu::pipeline::invalidate_gpu_weights_cache(db_mut.as_ptr());
+                return Ok(());
+            }
+            WeightDatabase::GenomicQ2_0(db) => {
+                if bs == 0 {
+                    return Ok(());
+                }
+                let n_blk = in_f / bs;
+                if n_blk == 0 {
+                    return Ok(());
+                }
+                let max_scale = 10.0f32;
+                let db_mut = db.make_mut();
+                let max_rows = (db_mut.len() / n_blk).min(out_f);
+                db_mut[..max_rows * n_blk]
+                    .par_chunks_mut(n_blk)
+                    .enumerate()
+                    .for_each(|(i, row_blocks)| {
+                        let mut any_g = false;
+                        for t in 0..t_len {
+                            if grads[t].get(i).copied().unwrap_or(0.0).abs() >= 1e-7 {
+                                any_g = true;
                                 break;
                             }
-                            let x = input.get(j).copied().unwrap_or(0.0);
-                            let g_q = g * x * nb.scale.to_f32();
-                            let q_new = ((nb.q_value(k) as f32 - lr * g_q).round() as i32)
-                                .clamp(0, 3) as u8;
-                            nb.set_q_value(k, q_new);
                         }
-                        db_mut[row_off + b] = nb;
-                    }
-                }
+                        if !any_g {
+                            return;
+                        }
+                        for b in 0..n_blk {
+                            let base = b * bs;
+                            let lim = bs.min(in_f.saturating_sub(base));
+                            let mut gw = [0.0f32; 32];
+                            for t in 0..t_len {
+                                let g = grads[t].get(i).copied().unwrap_or(0.0);
+                                if g.abs() < 1e-7 {
+                                    continue;
+                                }
+                                let inp = inputs[t];
+                                let rlim = lim.min(inp.len().saturating_sub(base));
+                                for k in 0..rlim {
+                                    gw[k] += g * inp[base + k];
+                                }
+                            }
+                            let mut nb = row_blocks[b];
+                            let mut g_scale = 0.0f32;
+                            let mut g_min = 0.0f32;
+                            let mut max_abs_gw = 0.0f32;
+                            for byte_idx in 0..8 {
+                                let byte = nb.qs[byte_idx];
+                                let off = byte_idx * 4;
+                                if off + 4 <= lim {
+                                    let w0 = gw[off];
+                                    let w1 = gw[off + 1];
+                                    let w2 = gw[off + 2];
+                                    let w3 = gw[off + 3];
+                                    g_scale += w0 * ((byte & 0b11) as f32)
+                                        + w1 * (((byte >> 2) & 0b11) as f32)
+                                        + w2 * (((byte >> 4) & 0b11) as f32)
+                                        + w3 * (((byte >> 6) & 0b11) as f32);
+                                    g_min += w0 + w1 + w2 + w3;
+                                    max_abs_gw = max_abs_gw
+                                        .max(w0.abs())
+                                        .max(w1.abs())
+                                        .max(w2.abs())
+                                        .max(w3.abs());
+                                }
+                            }
+                            let d_scale = (lr * g_scale).clamp(-0.02, 0.02);
+                            let d_min = (lr * g_min).clamp(-0.02, 0.02);
+                            let scale_new =
+                                (nb.scale.to_f32() - d_scale).clamp(-max_scale, max_scale);
+                            nb.scale = half::f16::from_f32(scale_new);
+                            nb.min = half::f16::from_f32(nb.min.to_f32() - d_min);
+                            let step_coeff = lr * scale_new;
+                            if ste_quants && (max_abs_gw * step_coeff.abs()) >= 0.5 {
+                                for byte_idx in 0..8 {
+                                    let byte = nb.qs[byte_idx];
+                                    let off = byte_idx * 4;
+                                    let q0 = (((byte & 0b11) as f32 - step_coeff * gw[off]).round()
+                                        as i32)
+                                        .clamp(0, 3) as u8;
+                                    let q1 = ((((byte >> 2) & 0b11) as f32
+                                        - step_coeff * gw[off + 1])
+                                        .round() as i32)
+                                        .clamp(0, 3) as u8;
+                                    let q2 = ((((byte >> 4) & 0b11) as f32
+                                        - step_coeff * gw[off + 2])
+                                        .round() as i32)
+                                        .clamp(0, 3) as u8;
+                                    let q3 = ((((byte >> 6) & 0b11) as f32
+                                        - step_coeff * gw[off + 3])
+                                        .round() as i32)
+                                        .clamp(0, 3) as u8;
+                                    nb.qs[byte_idx] = q0 | (q1 << 2) | (q2 << 4) | (q3 << 6);
+                                }
+                            }
+                            row_blocks[b] = nb;
+                        }
+                    });
+                return Ok(());
             }
             WeightDatabase::GenomicQ4_0(db) => {
+                if bs == 0 {
+                    return Ok(());
+                }
+                let n_blk = in_f / bs;
+                if n_blk == 0 {
+                    return Ok(());
+                }
+                let max_scale = 10.0f32;
                 let db_mut = db.make_mut();
-                for (i, per_row) in row_updates.iter().enumerate() {
-                    if per_row.is_empty() {
-                        continue;
-                    }
-                    let g = grads.get(i).copied().unwrap_or(0.0);
-                    let row_off = i * n_blk;
-                    for b in 0..n_blk {
-                        let (g_scale, g_min) = per_row[b];
-                        let mut nb = db_mut[row_off + b];
-                        let scale_new =
-                            (nb.scale.to_f32() - lr * g_scale).clamp(-max_scale, max_scale);
-                        nb.scale = half::f16::from_f32(scale_new);
-                        nb.min = half::f16::from_f32(nb.min.to_f32() - lr * g_min);
-                        // STE sobre q: dq/dW = scale (post-actualizacion).
-                        for k in 0..bs {
-                            let j = b * bs + k;
-                            if j >= in_f {
+                let max_rows = (db_mut.len() / n_blk).min(out_f);
+                db_mut[..max_rows * n_blk]
+                    .par_chunks_mut(n_blk)
+                    .enumerate()
+                    .for_each(|(i, row_blocks)| {
+                        let mut any_g = false;
+                        for t in 0..t_len {
+                            if grads[t].get(i).copied().unwrap_or(0.0).abs() >= 1e-7 {
+                                any_g = true;
                                 break;
                             }
-                            let x = input.get(j).copied().unwrap_or(0.0);
-                            let g_q = g * x * nb.scale.to_f32();
-                            let q_new = ((nb.q_value(k) as f32 - lr * g_q).round() as i32)
-                                .clamp(0, 15) as u8;
-                            nb.set_q_value(k, q_new);
                         }
-                        db_mut[row_off + b] = nb;
-                    }
-                }
+                        if !any_g {
+                            return;
+                        }
+                        for b in 0..n_blk {
+                            let base = b * bs;
+                            let lim = bs.min(in_f.saturating_sub(base));
+                            let mut gw = [0.0f32; 32];
+                            for t in 0..t_len {
+                                let g = grads[t].get(i).copied().unwrap_or(0.0);
+                                if g.abs() < 1e-7 {
+                                    continue;
+                                }
+                                let inp = inputs[t];
+                                let rlim = lim.min(inp.len().saturating_sub(base));
+                                for k in 0..rlim {
+                                    gw[k] += g * inp[base + k];
+                                }
+                            }
+                            let mut nb = row_blocks[b];
+                            let mut g_scale = 0.0f32;
+                            let mut g_min = 0.0f32;
+                            let mut max_abs_gw = 0.0f32;
+                            for byte_idx in 0..16 {
+                                let byte = nb.qs[byte_idx];
+                                let off = byte_idx * 2;
+                                if off + 2 <= lim {
+                                    let w0 = gw[off];
+                                    let w1 = gw[off + 1];
+                                    g_scale +=
+                                        w0 * ((byte & 0x0F) as f32) + w1 * ((byte >> 4) as f32);
+                                    g_min += w0 + w1;
+                                    max_abs_gw = max_abs_gw.max(w0.abs()).max(w1.abs());
+                                }
+                            }
+                            let d_scale = (lr * g_scale).clamp(-0.02, 0.02);
+                            let d_min = (lr * g_min).clamp(-0.02, 0.02);
+                            let scale_new =
+                                (nb.scale.to_f32() - d_scale).clamp(-max_scale, max_scale);
+                            nb.scale = half::f16::from_f32(scale_new);
+                            nb.min = half::f16::from_f32(nb.min.to_f32() - d_min);
+                            let step_coeff = lr * scale_new;
+                            if ste_quants && (max_abs_gw * step_coeff.abs()) >= 0.5 {
+                                for byte_idx in 0..16 {
+                                    let byte = nb.qs[byte_idx];
+                                    let off = byte_idx * 2;
+                                    let q0 = (((byte & 0x0F) as f32 - step_coeff * gw[off]).round()
+                                        as i32)
+                                        .clamp(0, 15) as u8;
+                                    let q1 = (((byte >> 4) as f32 - step_coeff * gw[off + 1])
+                                        .round() as i32)
+                                        .clamp(0, 15) as u8;
+                                    nb.qs[byte_idx] = q0 | (q1 << 4);
+                                }
+                            }
+                            row_blocks[b] = nb;
+                        }
+                    });
+                return Ok(());
             }
             WeightDatabase::GenomicQ8_0(db) => {
+                if bs == 0 {
+                    return Ok(());
+                }
+                let n_blk = in_f / bs;
+                if n_blk == 0 {
+                    return Ok(());
+                }
+                let max_scale = 100.0f32;
                 let db_mut = db.make_mut();
-                for (i, per_row) in row_updates.iter().enumerate() {
-                    if per_row.is_empty() {
-                        continue;
-                    }
-                    let g = grads.get(i).copied().unwrap_or(0.0);
-                    let row_off = i * n_blk;
-                    for b in 0..n_blk {
-                        let (g_scale, _) = per_row[b];
-                        let mut nb = db_mut[row_off + b];
-                        let scale_new =
-                            (nb.scale.to_f32() - lr * g_scale).clamp(-max_scale, max_scale);
-                        nb.scale = half::f16::from_f32(scale_new);
-                        for k in 0..bs {
-                            let j = b * bs + k;
-                            if j >= in_f {
+                let max_rows = (db_mut.len() / n_blk).min(out_f);
+                db_mut[..max_rows * n_blk]
+                    .par_chunks_mut(n_blk)
+                    .enumerate()
+                    .for_each(|(i, row_blocks)| {
+                        let mut any_g = false;
+                        for t in 0..t_len {
+                            if grads[t].get(i).copied().unwrap_or(0.0).abs() >= 1e-7 {
+                                any_g = true;
                                 break;
                             }
-                            let x = input.get(j).copied().unwrap_or(0.0);
-                            let g_q = g * x * nb.scale.to_f32();
-                            let q_new =
-                                ((nb.qs[k] as f32 - lr * g_q).round() as i32).clamp(-127, 127);
-                            nb.qs[k] = q_new as i8;
                         }
-                        db_mut[row_off + b] = nb;
-                    }
+                        if !any_g {
+                            return;
+                        }
+                        for b in 0..n_blk {
+                            let base = b * bs;
+                            let lim = bs.min(in_f.saturating_sub(base));
+                            let mut gw = [0.0f32; 32];
+                            for t in 0..t_len {
+                                let g = grads[t].get(i).copied().unwrap_or(0.0);
+                                if g.abs() < 1e-7 {
+                                    continue;
+                                }
+                                let inp = inputs[t];
+                                let rlim = lim.min(inp.len().saturating_sub(base));
+                                for k in 0..rlim {
+                                    gw[k] += g * inp[base + k];
+                                }
+                            }
+                            let mut nb = row_blocks[b];
+                            let mut g_scale = 0.0f32;
+                            let mut max_abs_gw = 0.0f32;
+                            for k in 0..lim {
+                                g_scale += gw[k] * (nb.qs[k] as f32);
+                                max_abs_gw = max_abs_gw.max(gw[k].abs());
+                            }
+                            let d_scale = (lr * g_scale).clamp(-0.02, 0.02);
+                            let scale_new =
+                                (nb.scale.to_f32() - d_scale).clamp(-max_scale, max_scale);
+                            nb.scale = half::f16::from_f32(scale_new);
+                            let step_coeff = lr * scale_new;
+                            if ste_quants && (max_abs_gw * step_coeff.abs()) >= 0.5 {
+                                for k in 0..lim {
+                                    let q_new = ((nb.qs[k] as f32 - step_coeff * gw[k]).round()
+                                        as i32)
+                                        .clamp(-127, 127);
+                                    nb.qs[k] = q_new as i8;
+                                }
+                            }
+                            row_blocks[b] = nb;
+                        }
+                    });
+                return Ok(());
+            }
+            WeightDatabase::BitNetI2S(db) => {
+                if bs == 0 {
+                    return Ok(());
                 }
+                let n_blk = in_f / bs;
+                if n_blk == 0 {
+                    return Ok(());
+                }
+                let max_scale = 10.0f32;
+                let db_mut = db.make_mut();
+                let max_rows = (db_mut.len() / n_blk).min(out_f);
+                const LUT: [f32; 4] = [-1.0, 0.0, 1.0, 0.0];
+                db_mut[..max_rows * n_blk]
+                    .par_chunks_mut(n_blk)
+                    .enumerate()
+                    .for_each(|(i, row_blocks)| {
+                        let mut any_g = false;
+                        for t in 0..t_len {
+                            if grads[t].get(i).copied().unwrap_or(0.0).abs() >= 1e-7 {
+                                any_g = true;
+                                break;
+                            }
+                        }
+                        if !any_g {
+                            return;
+                        }
+                        for b in 0..n_blk {
+                            let base = b * bs;
+                            let lim = bs.min(in_f.saturating_sub(base));
+                            let mut gw = [0.0f32; 32];
+                            for t in 0..t_len {
+                                let g = grads[t].get(i).copied().unwrap_or(0.0);
+                                if g.abs() < 1e-7 {
+                                    continue;
+                                }
+                                let inp = inputs[t];
+                                let rlim = lim.min(inp.len().saturating_sub(base));
+                                for k in 0..rlim {
+                                    gw[k] += g * inp[base + k];
+                                }
+                            }
+                            let mut nb = row_blocks[b];
+                            let mut g_scale = 0.0f32;
+                            let mut max_abs_gw = 0.0f32;
+                            for byte_idx in 0..8 {
+                                let byte = nb.qs[byte_idx];
+                                let off = byte_idx * 4;
+                                if off + 4 <= lim {
+                                    let w0 = gw[off];
+                                    let w1 = gw[off + 1];
+                                    let w2 = gw[off + 2];
+                                    let w3 = gw[off + 3];
+                                    g_scale += w0 * LUT[(byte & 0b11) as usize]
+                                        + w1 * LUT[((byte >> 2) & 0b11) as usize]
+                                        + w2 * LUT[((byte >> 4) & 0b11) as usize]
+                                        + w3 * LUT[((byte >> 6) & 0b11) as usize];
+                                    max_abs_gw = max_abs_gw
+                                        .max(w0.abs())
+                                        .max(w1.abs())
+                                        .max(w2.abs())
+                                        .max(w3.abs());
+                                }
+                            }
+                            let d_scale = (lr * g_scale).clamp(-0.02, 0.02);
+                            let scale_new =
+                                (nb.scale.to_f32() - d_scale).clamp(1e-4, max_scale);
+                            nb.scale = half::f16::from_f32(scale_new);
+                            let step_coeff = lr * scale_new;
+                            if ste_quants && (max_abs_gw * step_coeff.abs()) >= 0.5 {
+                                for byte_idx in 0..8 {
+                                    let byte = nb.qs[byte_idx];
+                                    let off = byte_idx * 4;
+                                    let t0 = ((LUT[(byte & 0b11) as usize]
+                                        - step_coeff * gw[off])
+                                        .round() as i32)
+                                        .clamp(-1, 1) as i8;
+                                    let t1 = ((LUT[((byte >> 2) & 0b11) as usize]
+                                        - step_coeff * gw[off + 1])
+                                        .round() as i32)
+                                        .clamp(-1, 1) as i8;
+                                    let t2 = ((LUT[((byte >> 4) & 0b11) as usize]
+                                        - step_coeff * gw[off + 2])
+                                        .round() as i32)
+                                        .clamp(-1, 1) as i8;
+                                    let t3 = ((LUT[((byte >> 6) & 0b11) as usize]
+                                        - step_coeff * gw[off + 3])
+                                        .round() as i32)
+                                        .clamp(-1, 1) as i8;
+                                    nb.qs[byte_idx] =
+                                        crate::io::header::I2SBlock::trit_to_code(t0)
+                                            | (crate::io::header::I2SBlock::trit_to_code(t1) << 2)
+                                            | (crate::io::header::I2SBlock::trit_to_code(t2) << 4)
+                                            | (crate::io::header::I2SBlock::trit_to_code(t3) << 6);
+                                }
+                            }
+                            row_blocks[b] = nb;
+                        }
+                    });
+                return Ok(());
             }
             _ => {}
+        }
+
+        // Fallback para formatos heredados de centroides (Genomic2Bit / Genomic4Bit)
+        for t in 0..t_len {
+            self.refine_with_grads_core(inputs[t].to_vec(), grads[t].to_vec(), lr)?;
         }
         Ok(())
     }
@@ -525,137 +755,18 @@ impl GenomicLinear {
                     }
                 }
             }
-            WeightDatabase::GenomicF32(db) => {
-                // Pesos densos FP32 (lm_head/embeddings en el formato híbrido).
-                // Layout row-major: W[i,j] = db[i*in_features + j], y el gradiente
-                // `grads` es ∂L/∂logits (tamaño = out_features). SGD por token:
-                //   W[i,j] -= lr * grads[i] * input[j]
-                let db_mut = db.make_mut();
-                let in_f = self.in_features;
-                if in_f == 0 {
-                    return Ok(());
-                }
-                for i in 0..self.out_features {
-                    let g = grads.get(i).cloned().unwrap_or(0.0);
-                    if g.abs() < 1e-6 {
-                        continue;
-                    }
-                    let row = i * in_f;
-                    if row + in_f > db_mut.len() {
-                        continue;
-                    }
-                    let lr_g = lr * g;
-                    for (j, &x) in input.iter().enumerate() {
-                        if j >= in_f {
-                            break;
-                        }
-                        db_mut[row + j] -= lr_g * x;
-                    }
-                }
-                #[cfg(feature = "gpu")]
-                crate::compute::gpu::pipeline::invalidate_gpu_weights_cache(db_mut.as_ptr());
+            WeightDatabase::GenomicF32(_)
+            | WeightDatabase::GenomicQ4_0(_)
+            | WeightDatabase::GenomicQ8_0(_) => {
+                let inputs = [input.as_slice()];
+                let grad_slices = [grads.as_slice()];
+                return self.refine_with_grads_batch_core(&inputs, &grad_slices, lr, false);
             }
-            WeightDatabase::GenomicQ4_0(db) => {
-                // QAT de escala/min (calibración in-flight): mantiene `q` fijo.
-                // W[i,j] = q[i,b,k]*scale[i,b] + min[i,b], con b = j/block_size.
-                //   grad_scale[i,b] += Σ_k grad_W[i,b·bs+k] * q[i,b,k]
-                //   grad_min[i,b]   += Σ_k grad_W[i,b·bs+k]
-                // `grads` es ∂L/∂logits (tamaño = out_features); grad_W = grads[i]*input[j].
-                let bs = self.block_size;
-                if bs == 0 || self.in_features == 0 {
-                    return Ok(());
-                }
-                let n_blk = self.in_features / bs;
-                let max_scale = 10.0f32;
-                // Fase 1 (paralela, solo lectura): acumular (g_scale, g_min) por fila/bloque.
-                let row_updates: Vec<Vec<(f32, f32)>> = (0..self.out_features)
-                    .into_par_iter()
-                    .map(|i| {
-                        let g = grads.get(i).copied().unwrap_or(0.0);
-                        if g == 0.0 {
-                            return Vec::new();
-                        }
-                        let row_off = i * n_blk;
-                        if row_off + n_blk > db.len() {
-                            return Vec::new();
-                        }
-                        let mut per_row = Vec::with_capacity(n_blk);
-                        for b in 0..n_blk {
-                            let block = db[row_off + b];
-                            let mut g_scale = 0.0f32;
-                            let mut g_min = 0.0f32;
-                            for k in 0..bs {
-                                let j = b * bs + k;
-                                if j >= self.in_features {
-                                    break;
-                                }
-                                let x = input.get(j).copied().unwrap_or(0.0);
-                                let q = block.q_value(k) as f32;
-                                g_scale += g * x * q;
-                                g_min += g * x;
-                            }
-                            per_row.push((g_scale, g_min));
-                        }
-                        per_row
-                    })
-                    .collect();
-                // Fase 2 (serial, barata): aplicar lr a escala/min.
-                let db_mut = db.make_mut();
-                for (i, per_row) in row_updates.iter().enumerate() {
-                    if per_row.is_empty() {
-                        continue;
-                    }
-                    let row_off = i * n_blk;
-                    for b in 0..n_blk {
-                        let (g_scale, g_min) = per_row[b];
-                        let mut nb = db_mut[row_off + b];
-                        nb.scale = half::f16::from_f32(
-                            (nb.scale.to_f32() - lr * g_scale).clamp(-max_scale, max_scale),
-                        );
-                        nb.min = half::f16::from_f32(nb.min.to_f32() - lr * g_min);
-                        db_mut[row_off + b] = nb;
-                    }
-                }
+            WeightDatabase::GenomicQ2_0(_) | WeightDatabase::BitNetI2S(_) => {
+                let inputs = [input.as_slice()];
+                let grad_slices = [grads.as_slice()];
+                return self.refine_with_grads_batch_core(&inputs, &grad_slices, lr, true);
             }
-            WeightDatabase::GenomicQ8_0(db) => {
-                // QAT de escala: mantiene `q8` fijo. W = q8*scale.
-                //   grad_scale[i,b] += Σ_k grad_W[i,b·bs+k] * q8[i,b,k]
-                let db_mut = db.make_mut();
-                let bs = self.block_size;
-                if bs == 0 || self.in_features == 0 {
-                    return Ok(());
-                }
-                let n_blk = self.in_features / bs;
-                let max_scale = 100.0f32;
-                for i in 0..self.out_features {
-                    let g = grads.get(i).cloned().unwrap_or(0.0);
-                    if g == 0.0 {
-                        continue;
-                    }
-                    let row_off = i * n_blk;
-                    if row_off + n_blk > db_mut.len() {
-                        continue;
-                    }
-                    for b in 0..n_blk {
-                        let block = db_mut[row_off + b];
-                        let mut g_scale = 0.0f32;
-                        for k in 0..bs {
-                            let j = b * bs + k;
-                            if j >= self.in_features {
-                                break;
-                            }
-                            let x = input.get(j).cloned().unwrap_or(0.0);
-                            g_scale += g * x * block.qs[k] as f32;
-                        }
-                        let mut nb = block;
-                        nb.scale = half::f16::from_f32(
-                            (block.scale.to_f32() - lr * g_scale).clamp(-max_scale, max_scale),
-                        );
-                        db_mut[row_off + b] = nb;
-                    }
-                }
-            }
-            _ => {}
         }
         Ok(())
     }
