@@ -44,7 +44,7 @@ jobs:
             artifact: gaje-cli-android-aarch64
             bin_name: gaje-cli
             android_ndk: true
-          - os: macos-14
+          - os: macos-latest
             target: aarch64-apple-darwin
             features: native,gpu
             artifact: gaje-cli-macos-aarch64
@@ -80,9 +80,12 @@ jobs:
         if: matrix.android_ndk == true
         run: |
           NDK_BIN="${ANDROID_NDK_LATEST_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android28-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android28-clang++"
           export CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android28-clang"
+          export CXX_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android28-clang++"
           export AR_aarch64_linux_android="${NDK_BIN}/llvm-ar"
+          export RANLIB_aarch64_linux_android="${NDK_BIN}/llvm-ranlib"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-static-libstdc++"
           cargo build --release --bin gaje-cli --target ${{ matrix.target }} --no-default-features --features "${{ matrix.features }}"
 
       - name: Build natively
