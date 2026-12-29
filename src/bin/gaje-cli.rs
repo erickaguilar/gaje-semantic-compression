@@ -1684,7 +1684,13 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
 
     let output_path = args.output.clone().unwrap_or_else(|| args.model.clone());
     println!("\n💾 Guardando organismo entrenado en: {}", output_path);
-    save_genomic_flat_q(&output_path, &model, &config, None, 3)?;
+    save_genomic_flat_q(
+        &output_path,
+        &model,
+        &config,
+        Some(&tokenizer),
+        reader.header.quant_format,
+    )?;
 
     if let Some(ref mut orch) = memory_orch {
         let memory_dir = if output_path.ends_with(".gaje") {
