@@ -55,3 +55,35 @@ python3 scripts/export_gaje_flat.py \
 # 3. Limpiar origen
 rm -f models/source/qwen2.5-3b-instruct-q4_k_m.gguf
 ```
+
+---
+
+### 🥉 Receta Nacimiento (*Born*) y Destilación con Maestro Qwen3 (`qwen3_born_384.gaje`)
+Consultar la guía completa en [`docs/guides/QWEN3_TEACHER_QUANTIZATION_AND_DISTILLATION_GUIDE.md`](../guides/QWEN3_TEACHER_QUANTIZATION_AND_DISTILLATION_GUIDE.md) y el protocolo de crianza en [`docs/research/BORN_BREEDING_Q4_TRANSFER_AND_CRIANZA_PROTOCOL.md`](../research/BORN_BREEDING_Q4_TRANSFER_AND_CRIANZA_PROTOCOL.md).
+
+```bash
+# 1. Compilar binario nativo
+cargo build --release --bin gaje-cli
+
+# 2. Inicializar organismo alumno con geometría calibrada (D=384, L=12, H=6, V=4096) y memoria .gmem
+./target/release/gaje-cli birth \
+  --name "qwen3_born_384" \
+  --dim 384 \
+  --layers 12 \
+  --heads 6 \
+  --ffn-dim 1024 \
+  --vocab-size 4096 \
+  --tokenizer data/gtok_human_4k.bin \
+  --with-memory \
+  --output models/born/qwen3_born_384.gaje
+
+# 3. Auditar nacimiento (0 NaNs / 0 Infs)
+./target/release/gaje-cli audit models/born/qwen3_born_384.gaje
+
+# 4. Entrenar sobre corpus curado por secuencia o destilar con maestro Qwen3
+./target/release/gaje-cli train-born \
+  --model models/born/qwen3_born_384.gaje \
+  --dataset data/genesis_conversational_corpus.jsonl \
+  --epochs 10 --lr 0.002 --lr-decay 0.95 --gclip 1.0 --gpu \
+  --output models/born/qwen3_born_384_trained.gaje
+```

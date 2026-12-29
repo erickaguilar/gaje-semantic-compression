@@ -93,6 +93,7 @@ La documentación se organiza por función. La **investigación exploratoria** y
 * **[OPERATIONAL_WORKFLOWS_V1.1.0.md](guides/OPERATIONAL_WORKFLOWS_V1.1.0.md)**: Flujos de trabajo del protocolo GAJE-Flow.
 * **[UNIX_TIME_ARCHITECTURE.md](guides/UNIX_TIME_ARCHITECTURE.md)**: Estándar y arquitectura de marcas de tiempo Unix POSIX.
 * **[USER_GUIDE.md](guides/USER_GUIDE.md)**: Manual de usuario del ecosistema.
+* **[QWEN3_TEACHER_QUANTIZATION_AND_DISTILLATION_GUIDE.md](guides/QWEN3_TEACHER_QUANTIZATION_AND_DISTILLATION_GUIDE.md)**: **MAESTRO QWEN3** — Guía de preparación, cuantización y crianza/destilación DNI para nacimientos (*Born*) `.gaje`.
 * **[BREEDING_AND_BORN_GUIDE.md](guides/BREEDING_AND_BORN_GUIDE.md)**: Guía de crianza y generación.
 * **[GAJE_PUBLISHING_GUIDE.md](guides/GAJE_PUBLISHING_GUIDE.md)**: Guía de publicación.
 * **[SEMANTIC_ENRICHMENT_GUIDE.md](guides/SEMANTIC_ENRICHMENT_GUIDE.md)**: Enriquecimiento semántico.
