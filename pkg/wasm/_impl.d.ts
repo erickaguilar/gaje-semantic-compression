@@ -24,7 +24,7 @@ export class GajeWasmEngine {
     /**
      * Decodifica una secuencia de IDs de tokens a string.
      */
-    decode(ids: Uint32Array): string;
+    decode(ids: Uint32Array | number[]): string;
     /**
      * Tokeniza un texto a un arreglo de IDs de tokens en JS.
      */
@@ -34,25 +34,41 @@ export class GajeWasmEngine {
      */
     export_gmem_island(niche: string): Uint8Array;
     /**
+     * Formatea un prompt con los delimitadores canónicos según la plantilla del organismo.
+     */
+    format_prompt(prompt: string, system_prompt: string): string;
+    /**
      * Generación completa autorregresiva en Rust nativo sobre WASM.
      */
-    generate(prompt_ids: Uint32Array, max_tokens: number, temperature: number, repetition_penalty: number, stop_ids: Uint32Array): Uint32Array;
+    generate(prompt_ids: Uint32Array | number[], max_tokens: number, temperature: number, repetition_penalty: number, stop_ids: Uint32Array | number[]): Uint32Array;
+    /**
+     * Retorna el identificador canónico de la plantilla de chat detectada desde la cabecera/GTOK.
+     */
+    get_chat_template(): string;
+    /**
+     * Retorna los últimos fragmentos de contexto RAG inyectados en formato JSON.
+     */
+    get_last_rag_injected(): string;
     /**
      * Retorna estadísticas en tiempo real del estrato de memoria Island.
      */
     get_memory_stats(): string;
     /**
-     * Retorna información arquitectónica del modelo como objeto JSON.
+     * Retorna información arquitectónica y de linaje genómico del modelo como objeto JSON.
      */
     get_model_info(): string;
     /**
+     * Retorna los IDs numéricos de los tokens de parada configurados para este organismo.
+     */
+    get_stop_tokens(): Uint32Array;
+    /**
      * Importa la memoria de un nicho desde bytes binarios .gmem v2 recuperados de IndexedDB/OPFS.
      */
-    import_gmem_island(niche: string, bytes: Uint8Array): void;
+    import_gmem_island(niche: string, bytes: Uint8Array | number[]): void;
     /**
      * Ingesta sensorial: registra un nuevo recuerdo en el nicho de memoria Island especificado.
      */
-    ingest_sensory(text: string, vector: Float32Array, niche: string, custom_id?: bigint | null): bigint;
+    ingest_sensory(text: string, vector: Float32Array | number[], niche: string, custom_id?: bigint | null): bigint;
     /**
      * Inicializa las tablas de cómputo matemático globales para WASM.
      */
@@ -60,7 +76,7 @@ export class GajeWasmEngine {
     /**
      * Carga el organismo genómico .flat directamente desde un ArrayBuffer / Uint8Array en JS.
      */
-    static load_from_bytes(bytes: Uint8Array): GajeWasmEngine;
+    static load_from_bytes(bytes: Uint8Array | number[]): GajeWasmEngine;
     /**
      * Limpia el estado interno de KV Cache para reiniciar la conversación.
      */
@@ -68,17 +84,13 @@ export class GajeWasmEngine {
     /**
      * Recupera los contextos más resonantes en la memoria Island como objeto JSON.
      */
-    retrieve_context(query_text: string, query_vector: Float32Array, top_k: number): string;
+    retrieve_context(query_text: string, query_vector: Float32Array | number[], top_k: number): string;
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
-    readonly gaje_session_chat: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly gaje_session_free: (a: number) => void;
-    readonly gaje_session_load: (a: number, b: number) => number;
-    readonly gaje_string_free: (a: number) => void;
     readonly __wbg_gajewasmengine_free: (a: number, b: number) => void;
     readonly gajewasmengine_actuate: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly gajewasmengine_autonomic_sleep_cycle: (a: number, b: number, c: number) => void;
@@ -87,9 +99,13 @@ export interface InitOutput {
     readonly gajewasmengine_decode: (a: number, b: number, c: number, d: number) => void;
     readonly gajewasmengine_encode: (a: number, b: number, c: number, d: number) => void;
     readonly gajewasmengine_export_gmem_island: (a: number, b: number, c: number, d: number) => void;
+    readonly gajewasmengine_format_prompt: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly gajewasmengine_generate: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly gajewasmengine_get_chat_template: (a: number, b: number) => void;
+    readonly gajewasmengine_get_last_rag_injected: (a: number, b: number) => void;
     readonly gajewasmengine_get_memory_stats: (a: number, b: number) => void;
     readonly gajewasmengine_get_model_info: (a: number, b: number) => void;
+    readonly gajewasmengine_get_stop_tokens: (a: number, b: number) => void;
     readonly gajewasmengine_import_gmem_island: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly gajewasmengine_ingest_sensory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: bigint) => void;
     readonly gajewasmengine_init_engine: () => void;
@@ -97,10 +113,14 @@ export interface InitOutput {
     readonly gajewasmengine_reset_cache: (a: number) => void;
     readonly gajewasmengine_retrieve_context: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly __wbindgen_export: (a: number) => void;
-    readonly __wbindgen_export2: (a: number, b: number, c: number) => void;
-    readonly __wbindgen_export3: (a: number, b: number) => number;
-    readonly __wbindgen_export4: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_export2: () => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
+    readonly __wbindgen_export3: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_export4: (a: number, b: number) => number;
+    readonly __wbindgen_export5: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
+    readonly __wbindgen_export6: (a: number) => void;
+    readonly __wbindgen_start: () => void;
 }
 
 export type SyncInitInput = BufferSource | WebAssembly.Module;

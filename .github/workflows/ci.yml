@@ -118,6 +118,15 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Verify DCO Signed-off-by trailer on HEAD commit
+        run: |
+          MSG=$(git log -1 --pretty=%B)
+          if ! echo "$MSG" | grep -qE "^Signed-off-by: .+ <.+@.+>$"; then
+            echo "::error::HEAD commit is missing a DCO Signed-off-by trailer (use git commit -s)"
+            exit 1
+          fi
+          echo "DCO Signed-off-by verified."
+
       - name: Verify Web UI asset integrity, version parity & Apache-2.0 metadata
         run: node scripts/verify_web_ui_integrity.mjs
 
