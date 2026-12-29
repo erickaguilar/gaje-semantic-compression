@@ -1,6 +1,6 @@
 # Plan UI/UX en 4 Fases — Evolución de `gaje-web-ui` (12 Mejoras)
 
-**Estado:** En Progreso — Fase 1 completada (`#1, #2, #4`) | Fases 2–4 pendientes  
+**Estado:** En Progreso — Fases 1 y 2 completadas (`#1–#6`) | Fases 3–4 pendientes  
 **Alcance:** Submódulo `examples/ui/web_ui` (`gaje-web-ui`) + suite E2E `tests/ui_e2e/web_ui.test.js`  
 **Restricciones Obligatorias (`AGENTS.md`):**
 - Arquitectura **Zero-Build** (HTML/CSS/JS nativo sin bundlers ni frameworks externos).

@@ -261,4 +261,67 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
     await expect(clearBtn).toContainText('¿Seguro?');
     expect(nativeDialogFired).toBe(false);
   });
+
+  test('10. Phase 2 UI/UX: 1-Tap Remember in .gmem, Sources Chip & Global .gaje Drop Overlay', async ({ page }) => {
+    await gotoApp(page);
+
+    // 10.1 Render a user message and click 1-tap "Recordar en .gmem"
+    const sampleFact = 'GAJE utiliza memoria hipocampal mmap .gmem de sub-milisegundo.';
+    await page.evaluate((txt) => {
+      window.ChatComposerController?.addMessage(txt, 'user');
+    }, sampleFact);
+
+    const rememberBtn = page.locator('.message.user .msg-remember-btn').last();
+    await expect(rememberBtn).toBeVisible();
+    await rememberBtn.click();
+    await expect(rememberBtn).toHaveAttribute('data-remembered', 'true');
+
+    // Verify it was saved into the sidebar .gmem panel
+    await page.locator('#y2k-open-sidebar-btn').click();
+    const gmemToggle = page.locator('#sidebar-gmem-toggle');
+    await gmemToggle.click();
+    await expect(page.locator('#sidebar-gmem-list .gmem-item', { hasText: sampleFact })).toBeVisible();
+    await page.locator('#sidebar-close-btn').click();
+
+    // 10.2 Render an assistant response with memory telemetry and inspect .gmem sources chip
+    await page.evaluate(() => {
+      window.ChatComposerController?.addMessage(
+        'La capital administrativa recordada es París.',
+        'bot',
+        {
+          latency_ms: 420,
+          memory: {
+            latency_ms: 0.42,
+            retrieved_facts: ['La capital de Francia es París.']
+          }
+        }
+      );
+    });
+
+    const sourcesDisclosure = page.locator('.gmem-sources-disclosure').last();
+    await expect(sourcesDisclosure).toBeVisible();
+    await expect(sourcesDisclosure.locator('.gmem-sources-summary')).toContainText('1 recuerdo .gmem aplicado');
+    await sourcesDisclosure.locator('.gmem-sources-summary').click();
+    await expect(sourcesDisclosure.locator('.gmem-source-item')).toContainText('La capital de Francia es París.');
+
+    // Verify 0px radius in y2k-light Field Notes style
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+    await expect(sourcesDisclosure).toHaveCSS('border-radius', '0px');
+
+    // 10.3 Global Drag & Drop overlay activates on file dragenter and hides on dragleave
+    const dropOverlay = page.locator('#gaje-drop-overlay');
+    await expect(dropOverlay).toBeHidden();
+    await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['GAJE'], 'demo.gaje', { type: 'application/octet-stream' }));
+      window.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    });
+    await expect(dropOverlay).toBeVisible();
+    await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['GAJE'], 'demo.gaje', { type: 'application/octet-stream' }));
+      window.dispatchEvent(new DragEvent('dragleave', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    });
+    await expect(dropOverlay).toBeHidden();
+  });
 });
