@@ -6,6 +6,7 @@ pub mod linear;
 pub mod llm;
 pub mod merger;
 pub mod moe;
+pub mod qat;
 #[cfg(feature = "native")]
 pub mod repl;
 #[cfg(feature = "experimental")]

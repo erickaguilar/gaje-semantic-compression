@@ -108,10 +108,15 @@ impl GajeFlatFileReader {
                     }
                     let pages = (len / PAGE) + 1;
                     let checksum = touched.load(Ordering::Relaxed);
+                    let size_label = if len >= 1024 * 1024 * 1024 {
+                        format!("{:.2} GB", len as f64 / (1024.0 * 1024.0 * 1024.0))
+                    } else {
+                        format!("{:.1} MB", len as f64 / (1024.0 * 1024.0))
+                    };
                     eprintln!(
-                        "🔥 [Warm-up mmap] {} páginas ({:.1} GB) precargadas en {:.2}s (checksum interno: {}) — primera inferencia sin penalización de page-faults",
+                        "🔥 [Warm-up mmap] {} páginas ({}) precargadas en {:.2}s (checksum: {})",
                         pages,
-                        len as f32 / 1024.0 / 1024.0 / 1024.0,
+                        size_label,
                         start.elapsed().as_secs_f32(),
                         checksum % 1000
                     );

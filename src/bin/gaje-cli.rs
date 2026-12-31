@@ -630,6 +630,18 @@ struct TrainBornArgs {
     /// Activar schedule de tasa de aprendizaje WSD (Warmup 10% - Stable 70% - Decay 20%)
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     wsd: bool,
+
+    /// Activar QAT real con pesos sombra FP32 + AdamW (permite voltear códigos discretos Q2_0/Q4_0/I2_S y entrenar token_embd)
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    qat: bool,
+
+    /// Weight decay para AdamW en modo QAT (por defecto: 0.01)
+    #[arg(long, default_value_t = 0.01)]
+    weight_decay: f32,
+
+    /// Congelar token_embd durante la crianza (por defecto: false cuando se entrena Full Body)
+    #[arg(long, default_value_t = false)]
+    freeze_embeddings: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1435,75 +1447,162 @@ fn handle_birth(args: &BirthArgs) -> Result<(), Box<dyn std::error::Error + Send
     Ok(())
 }
 
+fn format_duration_compact(secs: f32) -> String {
+    let s = secs.max(0.0).round() as u64;
+    let h = s / 3600;
+    let m = (s % 3600) / 60;
+    let rem = s % 60;
+    if h > 0 {
+        format!("{}h{:02}m", h, m)
+    } else if m > 0 {
+        format!("{}m{:02}s", m, rem)
+    } else {
+        format!("{}s", rem)
+    }
+}
+
+fn format_commas(n: usize) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (idx, &b) in bytes.iter().enumerate() {
+        if idx > 0 && (bytes.len() - idx) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
+fn bit_depth_label(bits: u8) -> &'static str {
+    match bits {
+        1 => "I2_S",
+        2 => "Q2_0",
+        4 => "Q4_0",
+        8 => "Q8_0",
+        32 => "FP32",
+        _ => "Custom",
+    }
+}
+
 fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use _impl::io::flat_reader::GajeFlatFileReader;
     use _impl::io::flat_writer::save_genomic_flat_q;
+    use _impl::nn::qat::QatTrainerState;
+    use std::io::{IsTerminal, Write};
 
-    println!("\n🧬 GAJE PROTOCOLO DE CRIANZA — Entrenamiento Nativo STE en 2-Bits (Q2_0)");
-    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    println!("  • Modelo Organismo    : {}", args.model);
-    println!("  • Dataset de Crianza  : {}", args.dataset);
-    println!("  • Épocas              : {}", args.epochs);
-    println!("  • Learning Rate       : {:.4}", args.lr);
-    println!("  • Layer-wise Decay    : {:.2}", args.lr_decay);
-    println!("  • Gradient Clip       : {:.2}", args.gclip);
-    println!(
-        "  • Acelerador          : {}",
-        if args.gpu {
-            "⚡ GPU (Vulkan / WGPU)"
-        } else {
-            "🖥️  CPU (AVX2/NEON Rayon)"
-        }
-    );
-
-    println!("\n⏳ Abriendo archivo genómico y cargando modelo...");
-    let (mut model, tokenizer) = repl::load_model_and_tokenizer(&args.model)?;
+    // Cargar una sola vez (evita doble warm-up mmap y líneas mezcladas en stderr/stdout)
     let reader = GajeFlatFileReader::open(&args.model)?;
     let config = reader.load_config()?;
+    let mut model = reader.load_genomic()?;
+    let tokenizer = if let Some(gtok) = reader.get_embedded_gtok() {
+        _impl::core::tokenizer::GajeTokenizer::from_gtok(gtok)
+    } else {
+        let (_, fallback_tok) = repl::load_model_and_tokenizer(&args.model)?;
+        fallback_tok
+    };
 
-    println!(
-        "✅ Modelo cargado ({} bloques, {} dim)",
-        model.blocks.len(),
-        config.n_embd
-    );
+    let attn_fmt = model
+        .blocks
+        .first()
+        .map(|b| bit_depth_label(b.q_gen.bit_depth()))
+        .unwrap_or("N/A");
+    let ffn_fmt = model
+        .blocks
+        .first()
+        .map(|b| bit_depth_label(b.gate_gen.bit_depth()))
+        .unwrap_or("N/A");
+    let emb_fmt = bit_depth_label(model.embeddings.bit_depth());
+    let head_fmt = bit_depth_label(model.lm_head.bit_depth());
 
-    if args.gpu {
-        let n_blocks = model.blocks.len();
-        match model.offload_to_gpu(n_blocks) {
-            Ok(assigned) => {
-                println!(
-                    "⚡ Acelerador GPU activado: {}/{} capas asignadas a GPU (Vulkan/WGPU)",
-                    assigned, n_blocks
-                );
-            }
-            Err(e) => {
-                println!("⚠️ Advertencia GPU: {}. Continuando con fallback CPU.", e);
-            }
-        }
-    }
+    let total_blocks = model.blocks.len();
+    let train_blocks = args.train_layers.unwrap_or(total_blocks).min(total_blocks);
+    let train_embd = !args.freeze_embeddings && train_blocks == total_blocks;
+
+    let mut qat_state = if args.qat {
+        Some(QatTrainerState::new(
+            &model,
+            train_blocks,
+            !args.freeze_lm_head,
+            train_embd,
+        ))
+    } else {
+        None
+    };
 
     let mut memory_orch = _impl::compute::island::IslandOrchestrator::try_load_paired_memory(
         &args.model,
         config.n_embd as u32,
     )
     .or_else(|| {
-        println!("🧠 Inicializando nuevo Hipocampo Congénito (.gmem) para el organismo...");
         Some(_impl::compute::island::IslandOrchestrator::new(
             config.n_embd as u32,
         ))
     });
-    if let Some(ref orch) = memory_orch {
-        let total = orch.documental.entries.len()
-            + orch.episodic.entries.len()
-            + orch.conversational.entries.len();
+
+    println!();
+    println!(
+        "🧬 GAJE PROTOCOLO DE CRIANZA — {}",
+        if args.qat {
+            "QAT Shadow AdamW (STE Real)"
+        } else {
+            "STE Directo Paralelo"
+        }
+    );
+    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+    println!(
+        "  • Modelo origen   : {} ({}L · D={} · H={}/{}KV)",
+        args.model, total_blocks, config.n_embd, config.n_head, config.n_head_kv
+    );
+    println!(
+        "  • Pesos           : Attn={} | FFN={} | Emb={} | LMHead={}",
+        attn_fmt, ffn_fmt, emb_fmt, head_fmt
+    );
+    println!("  • Dataset         : {}", args.dataset);
+    println!(
+        "  • Hiperparámetros : Épocas={} | LR={:.6} | WSD={} | Decay={:.2} | GClip={:.1} | WD={:.3}",
+        args.epochs, args.lr, args.wsd, args.lr_decay, args.gclip, args.weight_decay
+    );
+    println!(
+        "  • Alcance         : {}/{} bloques{} | Emb={} | Acelerador={}",
+        train_blocks,
+        total_blocks,
+        if args.freeze_lm_head {
+            " (LM Head congelado)"
+        } else if train_blocks < total_blocks {
+            " + LM Head (Ladder)"
+        } else {
+            " + LM Head (Full Body)"
+        },
+        if train_embd { "activo" } else { "congelado" },
+        if args.gpu {
+            "GPU Vulkan"
+        } else {
+            "CPU AVX2/Rayon"
+        }
+    );
+    if let Some(ref qs) = qat_state {
         println!(
-            "🧠 Hipocampo Congénito activo: {} hechos vinculados a la crianza",
-            total
+            "  • Memoria QAT     : {:.1} MB en pesos sombra FP32 + momentos AdamW (efímeros)",
+            qs.memory_bytes() as f64 / (1024.0 * 1024.0)
         );
     }
 
-    // Leer y parsear dataset
-    println!("📖 Leyendo y tokenizando corpus...");
+    if args.gpu {
+        let n_blocks = model.blocks.len();
+        match model.offload_to_gpu(n_blocks) {
+            Ok(assigned) => {
+                println!(
+                    "  • GPU Offload     : {}/{} capas asignadas a Vulkan/WGPU",
+                    assigned, n_blocks
+                );
+            }
+            Err(e) => {
+                println!("  • Advertencia GPU : {}. Continuando en CPU.", e);
+            }
+        }
+    }
+
     let file = std::fs::File::open(&args.dataset)?;
     let lines = std::io::BufRead::lines(std::io::BufReader::new(file));
     let mut sequences: Vec<Vec<usize>> = Vec::new();
@@ -1525,7 +1624,6 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
         };
 
         if let Some(ref mut orch) = memory_orch {
-            // Limpiar entradas heredadas contaminadas con etiquetas ChatML crudas
             orch.documental
                 .entries
                 .retain(|e| !e.text.contains("<|im_start|>"));
@@ -1572,50 +1670,43 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
         }
     }
 
-    if new_facts_added > 0 {
-        println!(
-            "🧠 [Hipocampo] +{} nuevos hechos integrados al nicho documental durante la lectura",
-            new_facts_added
-        );
-    }
-
-    println!(
-        "📊 Corpus procesado: {} secuencias, {} tokens totales",
-        sequences.len(),
-        total_tokens
-    );
     if sequences.is_empty() {
         return Err("El dataset no contiene secuencias válidas".into());
     }
-
-    let total_blocks = model.blocks.len();
-    let train_blocks = args.train_layers.unwrap_or(total_blocks).min(total_blocks);
-
+    let total_facts = memory_orch
+        .as_ref()
+        .map(|o| {
+            o.documental.entries.len() + o.episodic.entries.len() + o.conversational.entries.len()
+        })
+        .unwrap_or(0);
     println!(
-        "  • Capas en Crianza    : {}/{} bloques superiores{} | WSD={}",
-        train_blocks,
-        total_blocks,
-        if args.freeze_lm_head {
-            " (LM Head congelado)"
-        } else if train_blocks < total_blocks {
-            " + LM Head (Ladder Training)"
-        } else {
-            " + LM Head (Full Body)"
-        },
-        args.wsd
+        "  • Corpus          : {} secuencias | {} tokens/época | {} hechos en .gmem (+{} nuevos)",
+        sequences.len(),
+        format_commas(total_tokens),
+        total_facts,
+        new_facts_added
     );
+    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+    println!(
+        "{:>7} | {:>9} | {:>7} | {:>7} | {:>12} | {:>6} | {:>7} | {:>9}",
+        "Época", "LR", "Loss", "PPL", "Bit-Flips", "tok/s", "Tiempo", "ETA Total"
+    );
+    println!(
+        "--------+-----------+---------+---------+--------------+--------+---------+----------"
+    );
+    std::io::stdout().flush().ok();
 
-    println!("\n🔥 Iniciando bucle de entrenamiento STE paralelo (acumulación por secuencia)...");
+    let is_tty = std::io::stdout().is_terminal();
     let t_start = std::time::Instant::now();
     let mut initial_loss = 0.0f32;
     let mut final_loss = 0.0f32;
+    let mut total_bit_flips = 0usize;
     let n_seqs = sequences.len();
     let total_steps = (args.epochs * n_seqs).max(1);
     let mut global_step = 0usize;
 
     use rand::seq::SliceRandom;
     use rand::SeedableRng;
-    use std::io::Write;
     let mut seq_order: Vec<usize> = (0..n_seqs).collect();
     for epoch in 1..=args.epochs {
         let mut ep_rng = rand::rngs::StdRng::seed_from_u64(1337u64.wrapping_add(epoch as u64));
@@ -1623,6 +1714,9 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
         let t_ep = std::time::Instant::now();
         let mut ep_loss_sum = 0.0f32;
         let mut ep_toks = 0usize;
+        let mut ep_flips = 0usize;
+        let mut last_lr = args.lr;
+        let mut next_log_pct = 25usize;
 
         for (seq_idx, &orig_idx) in seq_order.iter().enumerate() {
             let seq = &sequences[orig_idx];
@@ -1639,57 +1733,105 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
             } else {
                 args.lr
             };
+            last_lr = step_lr;
             global_step += 1;
 
-            let loss = model.train_sequence_cached_layerwise_core(
-                seq.clone(),
-                step_lr,
-                train_blocks,
-                args.gclip,
-                args.lr_decay,
-                !args.freeze_lm_head,
-                None,
-            )?;
+            let loss = if let Some(ref mut qs) = qat_state {
+                let stats = qs.train_sequence(
+                    &mut model,
+                    seq,
+                    step_lr,
+                    args.lr_decay,
+                    args.gclip,
+                    args.weight_decay,
+                )?;
+                ep_flips += stats.bit_flips;
+                stats.loss
+            } else {
+                model.train_sequence_cached_layerwise_core(
+                    seq.clone(),
+                    step_lr,
+                    train_blocks,
+                    args.gclip,
+                    args.lr_decay,
+                    !args.freeze_lm_head,
+                    None,
+                )?
+            };
             let n_tok = seq.len().saturating_sub(1);
             ep_loss_sum += loss * n_tok as f32;
             ep_toks += n_tok;
 
-            // Telemetría en vivo con vaciado explícito de búfer
-            if (seq_idx + 1) % 10 == 0 || seq_idx + 1 == n_seqs {
+            let pct = ((seq_idx + 1) * 100) / n_seqs.max(1);
+            if is_tty && (seq_idx + 1) % 5 == 0 && (seq_idx + 1) < n_seqs {
                 let elapsed = t_ep.elapsed().as_secs_f32().max(1e-4);
                 let current_tps = (ep_toks as f32) / elapsed;
                 let current_loss = ep_loss_sum / ep_toks.max(1) as f32;
-                let remaining_seqs = n_seqs.saturating_sub(seq_idx + 1);
-                let avg_time_per_seq = elapsed / (seq_idx + 1) as f32;
-                let eta_secs = remaining_seqs as f32 * avg_time_per_seq;
-
+                let avg_step_s = t_start.elapsed().as_secs_f32() / global_step.max(1) as f32;
+                let eta_total = (total_steps.saturating_sub(global_step)) as f32 * avg_step_s;
                 print!(
-                    "\r  ⚡ [Época {:>2}/{}] Sec {:>3}/{} ({:>3.0}%) | Loss: {:.4} | {:.0} tok/s | ETA: {:>3.0}s   ",
+                    "\x1b[2K\r  ⏳ [{:>2}/{}] {:>3}% | LR {:.6} | Loss {:.4} | Flips {} | {:.0} tok/s | ETA {}",
                     epoch,
                     args.epochs,
-                    seq_idx + 1,
-                    n_seqs,
-                    ((seq_idx + 1) as f32 / n_seqs as f32) * 100.0,
+                    pct,
+                    step_lr,
                     current_loss,
+                    format_commas(ep_flips),
                     current_tps,
-                    eta_secs,
+                    format_duration_compact(eta_total),
                 );
                 std::io::stdout().flush().ok();
+            } else if !is_tty && pct >= next_log_pct && pct < 100 {
+                let elapsed = t_ep.elapsed().as_secs_f32().max(1e-4);
+                let current_tps = (ep_toks as f32) / elapsed;
+                let current_loss = ep_loss_sum / ep_toks.max(1) as f32;
+                let avg_step_s = t_start.elapsed().as_secs_f32() / global_step.max(1) as f32;
+                let eta_total = (total_steps.saturating_sub(global_step)) as f32 * avg_step_s;
+                println!(
+                    "  · [{:>2}/{}] {:>3}% | LR {:.6} | Loss {:.4} | Flips {:>10} | {:>4.0} tok/s | ETA {}",
+                    epoch,
+                    args.epochs,
+                    pct,
+                    step_lr,
+                    current_loss,
+                    format_commas(ep_flips),
+                    current_tps,
+                    format_duration_compact(eta_total),
+                );
+                std::io::stdout().flush().ok();
+                while next_log_pct <= pct {
+                    next_log_pct += 25;
+                }
             }
         }
 
         let ep_avg_loss = ep_loss_sum / ep_toks.max(1) as f32;
+        let ep_ppl = ep_avg_loss.min(20.0).exp();
         if epoch == 1 {
             initial_loss = ep_avg_loss;
         }
         final_loss = ep_avg_loss;
+        total_bit_flips += ep_flips;
 
         let ep_dur = t_ep.elapsed().as_secs_f32().max(1e-4);
         let tps = (ep_toks as f32) / ep_dur;
+        let avg_ep_s = t_start.elapsed().as_secs_f32() / epoch as f32;
+        let eta_rem = (args.epochs.saturating_sub(epoch)) as f32 * avg_ep_s;
 
+        if is_tty {
+            print!("\x1b[2K\r");
+        }
         println!(
-            "\r  • Época {:>2}/{} | Loss: {:.4} | {:.0} tok/s | Tiempo: {:.2}s                              ",
-            epoch, args.epochs, ep_avg_loss, tps, ep_dur
+            "{:>3}/{:<3} | {:>9.6} | {:>7.4} | {:>7.2} | {:>12} | {:>6.0} | {:>7} | {:>9}",
+            epoch,
+            args.epochs,
+            last_lr,
+            ep_avg_loss,
+            ep_ppl,
+            format_commas(ep_flips),
+            tps,
+            format_duration_compact(ep_dur),
+            format_duration_compact(eta_rem),
         );
         std::io::stdout().flush().ok();
     }
@@ -1698,15 +1840,6 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
     let delta_loss = initial_loss - final_loss;
     let red_pct = (delta_loss / initial_loss.max(1e-6)) * 100.0;
 
-    println!("\n📈 Resumen de Crianza Genómica:");
-    println!("  • Pérdida Inicial   : {:.4}", initial_loss);
-    println!("  • Pérdida Final     : {:.4}", final_loss);
-    println!(
-        "  • Reducción Pérdida : {:.4} ({:.2}%)",
-        delta_loss, red_pct
-    );
-    println!("  • Tiempo Total      : {:.2?}", total_time);
-
     let output_path = args.output.clone().unwrap_or_else(|| args.model.clone());
     let effective_quant_format = match model.blocks.first().map(|b| b.q_gen.bit_depth()) {
         Some(4) => 1,
@@ -1714,7 +1847,6 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
         Some(8) => 2,
         _ => reader.header.quant_format,
     };
-    println!("\n💾 Guardando organismo entrenado en: {}", output_path);
     save_genomic_flat_q(
         &output_path,
         &model,
@@ -1722,7 +1854,11 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
         Some(&tokenizer),
         effective_quant_format,
     )?;
+    let out_size_mb = std::fs::metadata(&output_path)
+        .map(|m| m.len() as f64 / (1024.0 * 1024.0))
+        .unwrap_or(0.0);
 
+    let mut saved_mem: Option<(String, usize)> = None;
     if let Some(ref mut orch) = memory_orch {
         let memory_dir = if output_path.ends_with(".gaje") {
             output_path.strip_suffix(".gaje").unwrap().to_string() + "_memory"
@@ -1735,14 +1871,32 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
         let total = orch.documental.entries.len()
             + orch.episodic.entries.len()
             + orch.conversational.entries.len();
-        println!(
-            "🧠 Hipocampo Sincronizado: {} hechos consolidados en {}",
-            total, memory_dir
-        );
+        saved_mem = Some((memory_dir, total));
     }
 
-    println!("✅ ¡Organismo y memoria guardados y listos para inferencia!");
-    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
+    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+    println!("📈 Resumen de Crianza:");
+    println!(
+        "  • Loss / PPL      : {:.4} ({:.2})  ➔  {:.4} ({:.2})  [{:+.2}%]",
+        initial_loss,
+        initial_loss.min(20.0).exp(),
+        final_loss,
+        final_loss.min(20.0).exp(),
+        -red_pct
+    );
+    println!(
+        "  • Bit-Flips QAT   : {} mutaciones discretas totales",
+        format_commas(total_bit_flips)
+    );
+    println!(
+        "  • Tiempo Total    : {}",
+        format_duration_compact(total_time.as_secs_f32())
+    );
+    println!("  • Modelo guardado : {} ({:.2} MB)", output_path, out_size_mb);
+    if let Some((dir, count)) = saved_mem {
+        println!("  • Hipocampo .gmem : {} ({} hechos limpios)", dir, count);
+    }
+    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
 
     Ok(())
 }
