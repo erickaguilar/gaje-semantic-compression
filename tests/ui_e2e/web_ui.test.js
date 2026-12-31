@@ -364,4 +364,44 @@ test.describe('GAJE Helix Web UI — Formal E2E Test Suite', () => {
     await expect(codeCopyBtn).toHaveClass(/copied/);
     await expect(codeCopyBtn).toContainText('Copiado');
   });
+
+  test('12. Phase 4 UI/UX: Desktop Keyboard Shortcuts (Ctrl+K, /, Esc, Ctrl+Shift+O) & Safe-Area Bounds', async ({ page }) => {
+    await gotoApp(page);
+    const vp = page.viewportSize();
+
+    // 12.1 Ctrl+K opens sidebar drawer; Escape closes it
+    await page.keyboard.press('Control+k');
+    const drawer = page.locator('#chat-sidebar-drawer');
+    await expect(drawer).toHaveClass(/open/);
+    if (vp && vp.width > 600) {
+      await expect(page.locator('#sidebar-search-input')).toBeFocused();
+    }
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).not.toHaveClass(/open/);
+
+    // 12.2 Escape closes #chat-actions-dropdown
+    await page.locator('#chat-overflow-menu-btn').click();
+    await expect(page.locator('#chat-actions-dropdown')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#chat-actions-dropdown')).toBeHidden();
+
+    // 12.3 '/' outside editable elements focuses #user-input
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('/');
+    await expect(page.locator('#user-input')).toBeFocused();
+
+    // 12.4 Ctrl+Shift+O starts a new chat session
+    const prevSid = await page.evaluate(() => window.ChatSidebarController?.activeSessionId);
+    await page.keyboard.press('Control+Shift+O');
+    const nextSid = await page.evaluate(() => window.ChatSidebarController?.activeSessionId);
+    expect(nextSid).not.toBe(prevSid);
+
+    // 12.5 Input area remains strictly within viewport bounds
+    const inputBox = await page.locator('.input-area').boundingBox();
+    expect(inputBox).not.toBeNull();
+    expect(inputBox.x).toBeGreaterThanOrEqual(0);
+    expect(inputBox.x + inputBox.width).toBeLessThanOrEqual(vp.width + 2);
+    expect(inputBox.y + inputBox.height).toBeLessThanOrEqual(vp.height + 2);
+  });
 });
