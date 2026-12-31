@@ -1525,18 +1525,37 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
         };
 
         if let Some(ref mut orch) = memory_orch {
-            let exists = orch.documental.entries.iter().any(|e| e.text == text);
-            if !exists {
+            // Limpiar entradas heredadas contaminadas con etiquetas ChatML crudas
+            orch.documental
+                .entries
+                .retain(|e| !e.text.contains("<|im_start|>"));
+            let clean_fact = if let Some(idx) = text.find("<|im_start|>assistant\n") {
+                let after = &text[idx + "<|im_start|>assistant\n".len()..];
+                after
+                    .split("<|im_end|>")
+                    .next()
+                    .unwrap_or(after)
+                    .trim()
+                    .to_string()
+            } else {
+                text.replace("<|im_start|>", "")
+                    .replace("<|im_end|>", "")
+                    .trim()
+                    .to_string()
+            };
+            if !clean_fact.is_empty()
+                && !orch.documental.entries.iter().any(|e| e.text == clean_fact)
+            {
                 let id = (orch.documental.entries.len() + 1) as u64;
                 let vec = _impl::compute::island::IslandOrchestrator::vector_from_text(
-                    &text,
+                    &clean_fact,
                     config.n_embd,
                 );
                 orch.add_memory(
                     _impl::compute::island::IslandNiche::Documental,
                     id,
                     vec,
-                    text.clone(),
+                    clean_fact,
                 );
                 new_facts_added += 1;
             }
@@ -1594,13 +1613,19 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
     let total_steps = (args.epochs * n_seqs).max(1);
     let mut global_step = 0usize;
 
+    use rand::seq::SliceRandom;
+    use rand::SeedableRng;
     use std::io::Write;
+    let mut seq_order: Vec<usize> = (0..n_seqs).collect();
     for epoch in 1..=args.epochs {
+        let mut ep_rng = rand::rngs::StdRng::seed_from_u64(1337u64.wrapping_add(epoch as u64));
+        seq_order.shuffle(&mut ep_rng);
         let t_ep = std::time::Instant::now();
         let mut ep_loss_sum = 0.0f32;
         let mut ep_toks = 0usize;
 
-        for (seq_idx, seq) in sequences.iter().enumerate() {
+        for (seq_idx, &orig_idx) in seq_order.iter().enumerate() {
+            let seq = &sequences[orig_idx];
             let step_lr = if args.wsd && total_steps >= 10 {
                 let frac = global_step as f32 / total_steps as f32;
                 if frac < 0.10 {
@@ -1683,13 +1708,19 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
     println!("  • Tiempo Total      : {:.2?}", total_time);
 
     let output_path = args.output.clone().unwrap_or_else(|| args.model.clone());
+    let effective_quant_format = match model.blocks.first().map(|b| b.q_gen.bit_depth()) {
+        Some(4) => 1,
+        Some(1) => 4,
+        Some(8) => 2,
+        _ => reader.header.quant_format,
+    };
     println!("\n💾 Guardando organismo entrenado en: {}", output_path);
     save_genomic_flat_q(
         &output_path,
         &model,
         &config,
         Some(&tokenizer),
-        reader.header.quant_format,
+        effective_quant_format,
     )?;
 
     if let Some(ref mut orch) = memory_orch {
