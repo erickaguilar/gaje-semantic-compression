@@ -1700,7 +1700,16 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
     let t_start = std::time::Instant::now();
     let mut initial_loss = 0.0f32;
     let mut final_loss = 0.0f32;
+    let mut best_loss = f32::INFINITY;
+    let mut best_epoch = 0usize;
     let mut total_bit_flips = 0usize;
+    let output_path = args.output.clone().unwrap_or_else(|| args.model.clone());
+    let effective_quant_format = match model.blocks.first().map(|b| b.q_gen.bit_depth()) {
+        Some(4) => 1,
+        Some(1) => 4,
+        Some(8) => 2,
+        _ => reader.header.quant_format,
+    };
     let n_seqs = sequences.len();
     let total_steps = (args.epochs * n_seqs).max(1);
     let mut global_step = 0usize;
@@ -1818,11 +1827,24 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
         let avg_ep_s = t_start.elapsed().as_secs_f32() / epoch as f32;
         let eta_rem = (args.epochs.saturating_sub(epoch)) as f32 * avg_ep_s;
 
+        let is_new_best = ep_avg_loss.is_finite() && ep_avg_loss < best_loss;
+        if is_new_best {
+            best_loss = ep_avg_loss;
+            best_epoch = epoch;
+            save_genomic_flat_q(
+                &output_path,
+                &model,
+                &config,
+                Some(&tokenizer),
+                effective_quant_format,
+            )?;
+        }
+
         if is_tty {
             print!("\x1b[2K\r");
         }
         println!(
-            "{:>3}/{:<3} | {:>9.6} | {:>7.4} | {:>7.2} | {:>12} | {:>6.0} | {:>7} | {:>9}",
+            "{:>3}/{:<3} | {:>9.6} | {:>7.4} | {:>7.2} | {:>12} | {:>6.0} | {:>7} | {:>9}{}",
             epoch,
             args.epochs,
             last_lr,
@@ -1832,28 +1854,24 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
             tps,
             format_duration_compact(ep_dur),
             format_duration_compact(eta_rem),
+            if is_new_best { " ★" } else { "" },
         );
         std::io::stdout().flush().ok();
     }
 
     let total_time = t_start.elapsed();
-    let delta_loss = initial_loss - final_loss;
+    let delta_loss = initial_loss - best_loss;
     let red_pct = (delta_loss / initial_loss.max(1e-6)) * 100.0;
 
-    let output_path = args.output.clone().unwrap_or_else(|| args.model.clone());
-    let effective_quant_format = match model.blocks.first().map(|b| b.q_gen.bit_depth()) {
-        Some(4) => 1,
-        Some(1) => 4,
-        Some(8) => 2,
-        _ => reader.header.quant_format,
-    };
-    save_genomic_flat_q(
-        &output_path,
-        &model,
-        &config,
-        Some(&tokenizer),
-        effective_quant_format,
-    )?;
+    if best_epoch == 0 {
+        save_genomic_flat_q(
+            &output_path,
+            &model,
+            &config,
+            Some(&tokenizer),
+            effective_quant_format,
+        )?;
+    }
     let out_size_mb = std::fs::metadata(&output_path)
         .map(|m| m.len() as f64 / (1024.0 * 1024.0))
         .unwrap_or(0.0);
@@ -1877,12 +1895,14 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     println!("📈 Resumen de Crianza:");
     println!(
-        "  • Loss / PPL      : {:.4} ({:.2})  ➔  {:.4} ({:.2})  [{:+.2}%]",
+        "  • Loss / PPL      : {:.4} ({:.2})  ➔  mejor {:.4} ({:.2}) [época {} ★, {:+.2}%] | final {:.4}",
         initial_loss,
         initial_loss.min(20.0).exp(),
-        final_loss,
-        final_loss.min(20.0).exp(),
-        -red_pct
+        best_loss,
+        best_loss.min(20.0).exp(),
+        best_epoch,
+        -red_pct,
+        final_loss
     );
     println!(
         "  • Bit-Flips QAT   : {} mutaciones discretas totales",
