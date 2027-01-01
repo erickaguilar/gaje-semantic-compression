@@ -219,8 +219,7 @@ impl QatLinearShadow {
                             v_row[j] = v_new;
                             let m_hat = m_new * inv_bc1;
                             let v_hat = v_new * inv_bc2;
-                            row[j] =
-                                row[j] * wd_factor - lr * m_hat / (v_hat.sqrt() + ADAM_EPS);
+                            row[j] = row[j] * wd_factor - lr * m_hat / (v_hat.sqrt() + ADAM_EPS);
                         }
                     });
                 #[cfg(feature = "gpu")]
@@ -409,7 +408,8 @@ impl QatLinearShadow {
                                     let q = if k < lim {
                                         ((w_row[base + k] - min_v) * inv_scale)
                                             .round()
-                                            .clamp(0.0, 3.0) as u8
+                                            .clamp(0.0, 3.0)
+                                            as u8
                                     } else {
                                         0
                                     };
@@ -500,9 +500,7 @@ impl QatLinearShadow {
                                 for sub in 0..4 {
                                     let k = byte_idx * 4 + sub;
                                     let trit = if k < lim {
-                                        (w_row[base + k] * inv_gamma)
-                                            .round()
-                                            .clamp(-1.0, 1.0) as i8
+                                        (w_row[base + k] * inv_gamma).round().clamp(-1.0, 1.0) as i8
                                     } else {
                                         0
                                     };
@@ -588,9 +586,8 @@ impl QatLinearShadow {
                             let old_blk = row_blocks[b];
                             let mut qs = [0i8; 32];
                             for k in 0..lim {
-                                let q = (w_row[base + k] * inv_scale)
-                                    .round()
-                                    .clamp(-127.0, 127.0) as i8;
+                                let q = (w_row[base + k] * inv_scale).round().clamp(-127.0, 127.0)
+                                    as i8;
                                 if old_blk.qs[k] != q {
                                     row_flips += 1;
                                 }
@@ -751,9 +748,9 @@ impl QatBlockShadow {
 
         let w_down_in: Vec<&[f32]> = accum.w_down_in.iter().map(|v| v.as_slice()).collect();
         let w_down_g: Vec<&[f32]> = accum.w_down_grad.iter().map(|v| v.as_slice()).collect();
-        flips += self
-            .w_down
-            .step_batch_adamw(&mut blk.w_down, &w_down_in, &w_down_g, lr, weight_decay);
+        flips +=
+            self.w_down
+                .step_batch_adamw(&mut blk.w_down, &w_down_in, &w_down_g, lr, weight_decay);
 
         let ffn_in: Vec<&[f32]> = accum.ffn_in.iter().map(|v| v.as_slice()).collect();
         let dg: Vec<&[f32]> = accum.d_gate.iter().map(|v| v.as_slice()).collect();
@@ -1079,7 +1076,11 @@ mod tests {
                 last = stats.loss;
                 flips += stats.bit_flips;
             }
-            assert!(flips > 0, "Perfil {:?} debe voltear códigos discretos", profile);
+            assert!(
+                flips > 0,
+                "Perfil {:?} debe voltear códigos discretos",
+                profile
+            );
             assert!(
                 last < first * 0.6,
                 "Perfil {:?} debe converger: {} -> {}",

@@ -22,7 +22,7 @@ fn build_test_spec(profile: BornArchProfile, dim: usize, layers: usize, vocab: u
         dim,
         n_layers: layers,
         n_heads: 8,
-        n_heads_kv: 2, // GQA 4:1
+        n_heads_kv: 2,                                       // GQA 4:1
         intermediate_dim: (((dim * 21) / 8 + 31) / 32) * 32, // ~2.625 * dim, múltiplo exacto de 32
         ffn_act: profile.default_ffn_act().to_string(),
         rope_base: if profile == BornArchProfile::BitNetBorn {
@@ -128,7 +128,14 @@ fn test_born_profiles_comparative_benchmark_and_roundtrip_certification() {
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     println!(
         "{:<13} | {:>8} | {:>8} | {:>9} | {:>9} | {:>10} | {:>10} | {:>8}",
-        "Perfil", "Disco MB", "Fwd t/s", "Loss Init", "Loss QAT", "Reducción", "Bit-Flips", "RoundTrip"
+        "Perfil",
+        "Disco MB",
+        "Fwd t/s",
+        "Loss Init",
+        "Loss QAT",
+        "Reducción",
+        "Bit-Flips",
+        "RoundTrip"
     );
     println!("--------------+----------+----------+-----------+-----------+------------+------------+----------");
 
@@ -167,7 +174,11 @@ fn test_born_profiles_comparative_benchmark_and_roundtrip_certification() {
             total_flips += stats.bit_flips;
         }
         let red_pct = ((loss_init - loss_end) / loss_init.max(1e-6)) * 100.0;
-        assert!(total_flips > 0, "Perfil {:?} debe registrar bit-flips QAT", profile);
+        assert!(
+            total_flips > 0,
+            "Perfil {:?} debe registrar bit-flips QAT",
+            profile
+        );
         assert!(
             loss_end < loss_init * 0.7,
             "Perfil {:?} debe reducir pérdida significativamente: {:.4} -> {:.4}",
@@ -179,14 +190,7 @@ fn test_born_profiles_comparative_benchmark_and_roundtrip_certification() {
         // Round-trip completo en disco .gaje v2
         let tmp = std::env::temp_dir().join(format!("gaje_cert_{}.gaje", profile.as_str()));
         let tmp_str = tmp.to_str().unwrap();
-        save_genomic_flat_q(
-            tmp_str,
-            &model,
-            &cfg,
-            None,
-            profile.header_quant_format(),
-        )
-        .unwrap();
+        save_genomic_flat_q(tmp_str, &model, &cfg, None, profile.header_quant_format()).unwrap();
         let disk_mb = std::fs::metadata(&tmp).unwrap().len() as f64 / (1024.0 * 1024.0);
 
         let reader = GajeFlatFileReader::open(tmp_str).unwrap();

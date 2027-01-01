@@ -214,7 +214,8 @@ impl RustGenomicBlock {
                 let th = inner.tanh();
                 let gelu = 0.5 * g * (1.0 + th);
                 let sech2 = 1.0 - th * th;
-                let gelu_p = 0.5 * (1.0 + th) + 0.5 * g * sech2 * k * (1.0 + 3.0 * 0.044715 * g * g);
+                let gelu_p =
+                    0.5 * (1.0 + th) + 0.5 * g * sech2 * k * (1.0 + 3.0 * 0.044715 * g * g);
                 d_gate[i] = d_ffn_out[i] * gelu_p * u;
                 d_up[i] = d_ffn_out[i] * gelu;
             }

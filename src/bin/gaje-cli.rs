@@ -1273,10 +1273,21 @@ fn handle_birth(args: &BirthArgs) -> Result<(), Box<dyn std::error::Error + Send
     println!("\n🧬 GAJE PROTOCOLO DE GÉNESIS v2 — Nacimiento Multi-Perfil (.gaje)");
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     println!("  • Nombre del Organismo : {}", args.name);
-    println!("  • Perfil Arquitectónico: {} — {}", profile.as_str(), scheme_desc);
-    println!("  • Dimensión Oculta     : {} (head_dim={})", args.dim, args.dim / args.heads);
+    println!(
+        "  • Perfil Arquitectónico: {} — {}",
+        profile.as_str(),
+        scheme_desc
+    );
+    println!(
+        "  • Dimensión Oculta     : {} (head_dim={})",
+        args.dim,
+        args.dim / args.heads
+    );
     println!("  • Capas Neuronales     : {}", args.layers);
-    println!("  • Atención (GQA)       : {} Q heads / {} KV heads", args.heads, kv_heads);
+    println!(
+        "  • Atención (GQA)       : {} Q heads / {} KV heads",
+        args.heads, kv_heads
+    );
     println!("  • Dimensión FFN / Act  : {} ({})", args.ffn_dim, ffn_act);
     println!(
         "  • Vocabulario          : {} tokens (presión ρ = {:.2})",
@@ -1919,7 +1930,10 @@ fn handle_train_born(args: &TrainBornArgs) -> Result<(), Box<dyn std::error::Err
         "  • Tiempo Total    : {}",
         format_duration_compact(total_time.as_secs_f32())
     );
-    println!("  • Modelo guardado : {} ({:.2} MB)", output_path, out_size_mb);
+    println!(
+        "  • Modelo guardado : {} ({:.2} MB)",
+        output_path, out_size_mb
+    );
     if let Some((dir, count)) = saved_mem {
         println!("  • Hipocampo .gmem : {} ({} hechos limpios)", dir, count);
     }

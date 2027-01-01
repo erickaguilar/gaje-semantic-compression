@@ -737,7 +737,7 @@ pub fn run_server(
                 .map(|f| f as f32)
                 .unwrap_or(0.97);
 
-            if dedup_threshold < 0.5 || dedup_threshold > 1.0 {
+            if !(0.5..=1.0).contains(&dedup_threshold) {
                 let mut resp = Response::from_string(
                     serde_json::json!({ "error": "El threshold de consolidación debe estar en el rango [0.5, 1.0]" }).to_string()
                 ).with_status_code(StatusCode(400));

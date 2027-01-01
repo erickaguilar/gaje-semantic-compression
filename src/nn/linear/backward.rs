@@ -350,19 +350,26 @@ impl GenomicLinear {
                                     let off = byte_idx * 4;
                                     let q0 = (((byte & 0b11) as f32 - step_coeff * gw[off]).round()
                                         as i32)
-                                        .clamp(0, 3) as u8;
+                                        .clamp(0, 3)
+                                        as u8;
                                     let q1 = ((((byte >> 2) & 0b11) as f32
                                         - step_coeff * gw[off + 1])
-                                        .round() as i32)
-                                        .clamp(0, 3) as u8;
+                                        .round()
+                                        as i32)
+                                        .clamp(0, 3)
+                                        as u8;
                                     let q2 = ((((byte >> 4) & 0b11) as f32
                                         - step_coeff * gw[off + 2])
-                                        .round() as i32)
-                                        .clamp(0, 3) as u8;
+                                        .round()
+                                        as i32)
+                                        .clamp(0, 3)
+                                        as u8;
                                     let q3 = ((((byte >> 6) & 0b11) as f32
                                         - step_coeff * gw[off + 3])
-                                        .round() as i32)
-                                        .clamp(0, 3) as u8;
+                                        .round()
+                                        as i32)
+                                        .clamp(0, 3)
+                                        as u8;
                                     nb.qs[byte_idx] = q0 | (q1 << 2) | (q2 << 4) | (q3 << 6);
                                 }
                             }
@@ -440,10 +447,13 @@ impl GenomicLinear {
                                     let off = byte_idx * 2;
                                     let q0 = (((byte & 0x0F) as f32 - step_coeff * gw[off]).round()
                                         as i32)
-                                        .clamp(0, 15) as u8;
+                                        .clamp(0, 15)
+                                        as u8;
                                     let q1 = (((byte >> 4) as f32 - step_coeff * gw[off + 1])
-                                        .round() as i32)
-                                        .clamp(0, 15) as u8;
+                                        .round()
+                                        as i32)
+                                        .clamp(0, 15)
+                                        as u8;
                                     nb.qs[byte_idx] = q0 | (q1 << 4);
                                 }
                             }
@@ -581,35 +591,40 @@ impl GenomicLinear {
                                 }
                             }
                             let d_scale = (lr * g_scale).clamp(-0.02, 0.02);
-                            let scale_new =
-                                (nb.scale.to_f32() - d_scale).clamp(1e-4, max_scale);
+                            let scale_new = (nb.scale.to_f32() - d_scale).clamp(1e-4, max_scale);
                             nb.scale = half::f16::from_f32(scale_new);
                             let step_coeff = lr * scale_new;
                             if ste_quants && (max_abs_gw * step_coeff.abs()) >= 0.5 {
                                 for byte_idx in 0..8 {
                                     let byte = nb.qs[byte_idx];
                                     let off = byte_idx * 4;
-                                    let t0 = ((LUT[(byte & 0b11) as usize]
-                                        - step_coeff * gw[off])
-                                        .round() as i32)
-                                        .clamp(-1, 1) as i8;
+                                    let t0 = ((LUT[(byte & 0b11) as usize] - step_coeff * gw[off])
+                                        .round()
+                                        as i32)
+                                        .clamp(-1, 1)
+                                        as i8;
                                     let t1 = ((LUT[((byte >> 2) & 0b11) as usize]
                                         - step_coeff * gw[off + 1])
-                                        .round() as i32)
-                                        .clamp(-1, 1) as i8;
+                                        .round()
+                                        as i32)
+                                        .clamp(-1, 1)
+                                        as i8;
                                     let t2 = ((LUT[((byte >> 4) & 0b11) as usize]
                                         - step_coeff * gw[off + 2])
-                                        .round() as i32)
-                                        .clamp(-1, 1) as i8;
+                                        .round()
+                                        as i32)
+                                        .clamp(-1, 1)
+                                        as i8;
                                     let t3 = ((LUT[((byte >> 6) & 0b11) as usize]
                                         - step_coeff * gw[off + 3])
-                                        .round() as i32)
-                                        .clamp(-1, 1) as i8;
-                                    nb.qs[byte_idx] =
-                                        crate::io::header::I2SBlock::trit_to_code(t0)
-                                            | (crate::io::header::I2SBlock::trit_to_code(t1) << 2)
-                                            | (crate::io::header::I2SBlock::trit_to_code(t2) << 4)
-                                            | (crate::io::header::I2SBlock::trit_to_code(t3) << 6);
+                                        .round()
+                                        as i32)
+                                        .clamp(-1, 1)
+                                        as i8;
+                                    nb.qs[byte_idx] = crate::io::header::I2SBlock::trit_to_code(t0)
+                                        | (crate::io::header::I2SBlock::trit_to_code(t1) << 2)
+                                        | (crate::io::header::I2SBlock::trit_to_code(t2) << 4)
+                                        | (crate::io::header::I2SBlock::trit_to_code(t3) << 6);
                                 }
                             }
                             row_blocks[b] = nb;

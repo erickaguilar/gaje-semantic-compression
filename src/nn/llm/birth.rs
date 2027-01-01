@@ -194,11 +194,7 @@ fn empty_linear_shell(
 /// Muestrea pesos con distribución Normal Truncada `N(0, std_dev^2)` acotada a `±2*std_dev`
 /// (Box-Muller determinista). Evita outliers de 3σ dentro de bloques cuantizados de 32 pesos
 /// (Q4_0 / Q2_0 / I2_S), maximizando el rango dinámico efectivo desde el paso 0.
-fn sample_truncated_normal(
-    total: usize,
-    std_dev: f32,
-    rng: &mut StdRng,
-) -> Vec<f32> {
+fn sample_truncated_normal(total: usize, std_dev: f32, rng: &mut StdRng) -> Vec<f32> {
     let mut weights = Vec::with_capacity(total);
     let max_val = 2.0 * std_dev;
     while weights.len() < total {
