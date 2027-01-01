@@ -129,7 +129,11 @@ def train_byte_bpe(
             pair_to_words.setdefault(p, set()).add(w_idx)
 
     merges: List[Tuple[int, int, int]] = []
-    num_merges = target_vocab_size - len(vocab)
+    num_merges = (
+        (target_vocab_size - len(vocab))
+        if target_vocab_size > 0
+        else 16384
+    )
 
     for _ in range(num_merges):
         if not pair_counts:
@@ -179,20 +183,31 @@ def train_byte_bpe(
                 pair_counts[np] += f
                 pair_to_words.setdefault(np, set()).add(w_idx)
 
-    # Rellenar hasta target_vocab_size si el corpus fue más pequeño que V
-    pad_i = 0
-    while len(vocab) < target_vocab_size:
-        add_tok(f"<reserved_{pad_i}>")
-        pad_i += 1
+    # Rellenar o recortar a múltiplo de 32 sin tokens muertos si target_vocab_size == 0 (auto)
+    if target_vocab_size == 0:
+        aligned_size = (len(vocab) // 32) * 32
+        if aligned_size < len(vocab):
+            vocab = vocab[:aligned_size]
+            merges = [m for m in merges if m[2] < aligned_size]
+    else:
+        pad_i = 0
+        while len(vocab) < target_vocab_size:
+            add_tok(f"<reserved_{pad_i}>")
+            pad_i += 1
 
     return vocab, merges, special_tokens_dict, additional_stop_ids
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="GAJE True Byte-Level BPE GTOK Builder")
-    parser.add_argument("--vocab-size", type=int, default=8192)
+    parser.add_argument(
+        "--vocab-size",
+        type=int,
+        default=5504,
+        help="Tamaño objetivo de vocabulario (0 = auto múltiplo de 32 sin tokens <reserved_N>)",
+    )
     parser.add_argument("--min-freq", type=int, default=2)
-    parser.add_argument("--output", default="data/gtok_spanish_8k_v2.bin")
+    parser.add_argument("--output", default="data/gtok_spanish_5504_v2.bin")
     parser.add_argument(
         "--corpus",
         nargs="+",
@@ -239,9 +254,10 @@ def main() -> None:
     tot_toks = sum(len(gtok.encode(t)) for t in train_texts)
     size_kb = os.path.getsize(args.output) / 1024.0
 
+    reserved_cnt = sum(1 for t in vocab if t.startswith("<reserved_"))
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     print(f"  • Guardado en      : {args.output} ({size_kb:.1f} KB)")
-    print(f"  • Vocabulario      : {len(vocab)} tokens ({len(merges)} merges BPE reales)")
+    print(f"  • Vocabulario      : {len(vocab)} tokens ({len(merges)} merges BPE reales | {reserved_cnt} reserved)")
     print(f"  • Paridad roundtrip: ✅ EXACTA (sample {len(sample)} chars -> {len(ids)} tokens)")
     print(f"  • Eficiencia train : {tot_toks:,} tokens totales | {tot_chars / max(tot_toks, 1):.2f} chars/token (avg {tot_toks / max(len(train_texts), 1):.1f} tok/seq)")
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")

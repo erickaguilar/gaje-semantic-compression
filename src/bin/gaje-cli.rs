@@ -548,8 +548,8 @@ struct BirthArgs {
     #[arg(long)]
     ffn_act: Option<String>,
 
-    /// Tamaño de vocabulario (por defecto: 8192, manteniendo presión V/D <= 16 en D=512)
-    #[arg(long, default_value_t = 8192)]
+    /// Tamaño de vocabulario (por defecto: 5504, BPE español sin tokens muertos, ρ = 10.75 en D=512)
+    #[arg(long, default_value_t = 5504)]
     vocab_size: usize,
 
     /// Habilitar QK-Norm (RMSNorm por cabeza sobre Q y K antes de RoPE)
@@ -1226,6 +1226,13 @@ fn handle_birth(args: &BirthArgs) -> Result<(), Box<dyn std::error::Error + Send
             args.heads
         }
     });
+    if args.dim % 32 != 0 || args.ffn_dim % 32 != 0 {
+        return Err(format!(
+            "dim ({}) y ffn-dim ({}) deben ser múltiplos de 32 para cuantización por bloques (Q4_0/Q2_0/I2_S)",
+            args.dim, args.ffn_dim
+        )
+        .into());
+    }
     if args.heads == 0 || args.dim % args.heads != 0 {
         return Err(format!(
             "dim ({}) debe ser divisible entre heads ({})",

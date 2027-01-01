@@ -124,7 +124,7 @@ impl Default for BornSpec {
         Self {
             name: "gaje_asym_512".to_string(),
             profile: BornArchProfile::AsymLaser,
-            vocab_size: 8192,
+            vocab_size: 5504,
             dim: 512,
             n_layers: 12,
             n_heads: 8,
@@ -191,8 +191,33 @@ fn empty_linear_shell(
     }
 }
 
-/// Genera un vector de pesos continuos con inicialización uniforme escalada tipo Xavier/He:
-/// `U(-limit, +limit)` donde `limit = sqrt(3) * std_dev`, con `std_dev = (1 / sqrt(in_features)) * residual_scale`.
+/// Muestrea pesos con distribución Normal Truncada `N(0, std_dev^2)` acotada a `±2*std_dev`
+/// (Box-Muller determinista). Evita outliers de 3σ dentro de bloques cuantizados de 32 pesos
+/// (Q4_0 / Q2_0 / I2_S), maximizando el rango dinámico efectivo desde el paso 0.
+fn sample_truncated_normal(
+    total: usize,
+    std_dev: f32,
+    rng: &mut StdRng,
+) -> Vec<f32> {
+    let mut weights = Vec::with_capacity(total);
+    let max_val = 2.0 * std_dev;
+    while weights.len() < total {
+        let u1: f32 = rng.gen_range(1e-7f32..1.0f32);
+        let u2: f32 = rng.gen_range(0.0f32..1.0f32);
+        let r = (-2.0 * u1.ln()).sqrt();
+        let theta = 2.0 * std::f32::consts::PI * u2;
+        let z0 = (r * theta.cos() * std_dev).clamp(-max_val, max_val);
+        weights.push(z0);
+        if weights.len() < total {
+            let z1 = (r * theta.sin() * std_dev).clamp(-max_val, max_val);
+            weights.push(z1);
+        }
+    }
+    weights
+}
+
+/// Genera un vector de pesos continuos con inicialización Normal Truncada escalada:
+/// `std_dev = (1 / sqrt(in_features)) * residual_scale` (acotada a ±2σ).
 fn sample_scaled_weights(
     out_features: usize,
     in_features: usize,
@@ -200,13 +225,23 @@ fn sample_scaled_weights(
     rng: &mut StdRng,
 ) -> Vec<f32> {
     let std_dev = (1.0f32 / (in_features.max(1) as f32).sqrt()) * residual_scale;
-    let limit = std_dev * 3.0f32.sqrt();
-    let total = out_features * in_features;
-    let mut weights = Vec::with_capacity(total);
-    for _ in 0..total {
-        weights.push(rng.gen_range(-limit..=limit));
-    }
-    weights
+    sample_truncated_normal(out_features * in_features, std_dev, rng)
+}
+
+/// Genera una capa lineal FP32 con desviación estándar explícita (µP para `token_embd` y `lm_head`).
+pub fn create_born_fp32_linear_std(
+    out_features: usize,
+    in_features: usize,
+    std_dev: f32,
+    rng: &mut StdRng,
+) -> GenomicLinear {
+    let weights = sample_truncated_normal(out_features * in_features, std_dev, rng);
+    empty_linear_shell(
+        WeightDatabase::GenomicF32(Arc::new(weights).into()),
+        out_features,
+        in_features,
+        32,
+    )
 }
 
 /// Cuantiza una matriz `f32` a bloques `Q4_0Block` (32 pesos -> 20 bytes)
@@ -451,7 +486,10 @@ pub fn create_born_organism_with_spec(spec: BornSpec) -> GenomicLLM {
     let residual_scale = 1.0f32 / (2.0f32 * spec.n_layers.max(1) as f32).sqrt();
     let mut rng = StdRng::seed_from_u64(spec.seed);
 
-    let embeddings = create_born_fp32_linear_seeded(spec.vocab_size, spec.dim, 1.0, &mut rng);
+    // Inicialización tipo µP / Qwen3 / SmolLM3:
+    // - token_embd: N(0, 0.02^2) truncada ±2σ
+    // - lm_head   : N(0, 0.01^2) truncada ±2σ -> logits iniciales cercanos a 0 y CE ≈ ln(V) sin picos
+    let embeddings = create_born_fp32_linear_std(spec.vocab_size, spec.dim, 0.02, &mut rng);
     let mut blocks = Vec::with_capacity(spec.n_layers);
 
     for idx in 0..spec.n_layers {
@@ -560,7 +598,7 @@ pub fn create_born_organism_with_spec(spec: BornSpec) -> GenomicLLM {
     let lm_head = if spec.tie_embeddings {
         embeddings.clone()
     } else {
-        create_born_fp32_linear_seeded(spec.vocab_size, spec.dim, 1.0, &mut rng)
+        create_born_fp32_linear_std(spec.vocab_size, spec.dim, 0.01, &mut rng)
     };
 
     GenomicLLM {
